@@ -1,1 +1,57 @@
 # physicsnemo-ops
+
+Operations for physics-ML workloads, callable from PyTorch, JAX and CuPy (or
+anything that speaks `__cuda_array_interface__` / DLPack).
+
+```python
+from physicsnemo_ops.torch import segment_sum  # differentiable, torch.compile / vmap
+from physicsnemo_ops.jax import segment_sum  # jit / grad / vmap
+from physicsnemo_ops.cuda import segment_sum  # CuPy and other CAI / DLPack arrays
+```
+
+`physicsnemo-ops` is pure Python. Every op has an implementation in plain
+framework code. When the optional `physicsnemo-ops-backend` package of compiled
+kernels is installed, ops dispatch to it instead; the backend decides how each
+call runs.
+
+## Install
+
+```bash
+pip install physicsnemo-ops[torch]      # or [jax], [cupy]
+# or, with uv:
+uv add physicsnemo-ops --extra torch
+```
+
+Requires Python >= 3.11; CUDA 13 for GPU use. Without the backend, the generic
+frontend (`physicsnemo_ops.cuda`) runs its ops through the torch frontend over
+DLPack, so it needs PyTorch.
+
+`PNO_IMPL` selects implementations: `PNO_IMPL=-backend` ignores an installed
+backend, and `PNO_IMPL=knn=native` forces one op.
+
+## Ops
+
+- Segment reductions: `segment_sum`, `segment_min`, `segment_max`, and the CSR
+  family `segment_{sum,mean,var,min,max}_csr`, `segment_broadcast_csr`.
+- Row utilities: `gather_rows`, `scatter_sum_rows`, `unique_rows`, `lookup_rows`.
+- Neighbors: `knn`, `radius_search`.
+- Attention: `attn_sdpa`, `attn_lse_reduce`, `attn_apply`, and the slice
+  attention ops `slice_attn_*`.
+- Layers: `fused_mlp`, `layer_norm`, `rms_norm`, `epilogue`.
+- Geometry: `sdf_build`, `sdf_query`, `signed_distance_field`.
+
+Each function's docstring states its contract (shapes, dtypes, gradients).
+
+## Develop
+
+```bash
+git clone https://github.com/NVIDIA/physicsnemo-ops.git && cd physicsnemo-ops
+uv sync            # creates .venv; nothing compiles
+uv run pytest -m "not slow"
+```
+
+Issues are welcome; this project is not accepting contributions at this time.
+
+## License
+
+Apache-2.0; see `LICENSE`.

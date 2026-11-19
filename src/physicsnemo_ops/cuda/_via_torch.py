@@ -1,0 +1,108 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""
+Serve the generic (CuPy, ...) frontend from the torch implementations.
+
+Without the compiled backend, a generic-frontend op hands its arrays to the
+torch frontend zero-copy over DLPack, on the caller's stream, and returns the
+results in the caller's framework. torch must be installed for this path; the
+torch op's dispatch table then picks the implementation (Triton or native),
+honouring ``PNO_IMPL``.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Callable
+from typing import Any
+
+from physicsnemo_ops._backend import BackendUnavailable
+from physicsnemo_ops._core import resolve_stream
+
+
+def _to_caller(result: Any, exemplar: Any) -> Any:
+    """
+    Convert torch results back to the exemplar's framework (zero-copy).
+
+    Parameters
+    ----------
+    result : Any
+        A torch tensor, or a tuple of them.
+    exemplar : Any
+        An input array of the caller's framework.
+
+    Returns
+    -------
+    Any
+        The same structure, as arrays of the caller's framework (CuPy for CuPy
+        inputs; torch tensors for torch inputs or unknown frameworks).
+    """
+    if isinstance(result, tuple):
+        return tuple(_to_caller(r, exemplar) for r in result)
+    provider = type(exemplar).__module__.partition(".")[0]
+    if provider == "cupy":
+        import cupy
+
+        return cupy.from_dlpack(result)
+    return result
+
+
+def call(
+    torch_fn: Callable[..., Any], arrays: tuple[Any, ...], *args: Any, stream: int | None
+) -> Any:
+    """
+    Run ``torch_fn(*arrays_as_torch, *args)`` on the caller's stream.
+
+    Parameters
+    ----------
+    torch_fn : Callable
+        A ``physicsnemo_ops.torch`` op.
+    arrays : tuple
+        The op's array arguments (None entries pass through).
+    *args : Any
+        The op's other positional arguments.
+    stream : int or None
+        Raw cudaStream_t to run on; defaults to the caller's current stream.
+
+    Returns
+    -------
+    Any
+        The op's results, in the framework of the first array.
+
+    Raises
+    ------
+    BackendUnavailable
+        If torch is not installed (the generic frontend then has no
+        implementation without the backend).
+    """
+    try:
+        import torch
+    except ImportError:
+        raise BackendUnavailable(
+            "physicsnemo_ops.cuda: without the compiled backend this op runs through "
+            "PyTorch, which is not installed"
+        ) from None
+    launch = stream if stream is not None else resolve_stream(arrays[0])
+    # torch is Any when its stubs are absent and partly untyped otherwise.
+    cuda: Any = torch.cuda
+    from_dlpack: Any = getattr(torch, "from_dlpack")  # noqa: B009
+    context = cuda.stream(cuda.ExternalStream(launch)) if launch else contextlib.nullcontext()
+    with context:
+        # Inside the stream context, so the producers order their data for it.
+        tensors = [None if a is None else from_dlpack(a) for a in arrays]
+        result = torch_fn(*tensors, *args)
+    return _to_caller(result, arrays[0])
