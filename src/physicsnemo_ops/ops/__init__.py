@@ -25,11 +25,19 @@ Importing this package populates the ``OPS`` registry.
 
 from physicsnemo_ops._core.registry import OPS
 
+from .attention import ATTN_APPLY, ATTN_LSE_REDUCE, ATTN_SDPA
 from .knn import KNN
 from .radius_search import RADIUS_SEARCH
+from .slice_attention import SLICE_ATTN_SOFTMAX_REDUCE
+from .slice_flash_encode import SLICE_ATTN_FLASH_ENCODE
 
 __all__ = [
+    "ATTN_APPLY",
+    "ATTN_LSE_REDUCE",
+    "ATTN_SDPA",
     "KNN",
     "OPS",
     "RADIUS_SEARCH",
+    "SLICE_ATTN_FLASH_ENCODE",
+    "SLICE_ATTN_SOFTMAX_REDUCE",
 ]

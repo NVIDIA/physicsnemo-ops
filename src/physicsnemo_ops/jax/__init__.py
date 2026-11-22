@@ -50,10 +50,18 @@ except Exception as _e:  # noqa: BLE001 — CPU-only jax installs may reject the
         stacklevel=2,
     )
 
+from .attention import attn_apply, attn_lse_reduce, attn_sdpa
+from .attention.slice_attention import slice_attn_softmax_reduce
+from .attention.slice_flash_encode import slice_attn_flash_encode
 from .knn import knn
 from .radius_search import radius_search
 
 __all__ = [
+    "attn_apply",
+    "attn_lse_reduce",
+    "attn_sdpa",
     "knn",
     "radius_search",
+    "slice_attn_flash_encode",
+    "slice_attn_softmax_reduce",
 ]

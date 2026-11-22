@@ -55,11 +55,8 @@ ROUTE_VALUES = ("auto", "exact", "tensor")
 
 #: Op names ``PNO_ATTN_ROUTE`` accepts.
 ATTN_ROUTE_OPS = (
-    "slice_encode",
-    "slice_decode",
     "slice_reduce",
     "slice_reduce_bwd",
-    "slice_apply",
     "lse_reduce",
     "sdpa",
     "sdpa_bwd",

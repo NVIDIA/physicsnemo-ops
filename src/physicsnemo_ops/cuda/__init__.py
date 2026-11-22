@@ -22,10 +22,22 @@ Accepts anything exposing ``__cuda_array_interface__`` or ``__dlpack__``
 and the reference implementation of the stream/allocator contract.
 """
 
+from .attention import (
+    attn_apply,
+    attn_lse_reduce,
+    attn_sdpa,
+    slice_attn_flash_encode,
+    slice_attn_softmax_reduce,
+)
 from .knn import knn
 from .radius_search import radius_search
 
 __all__ = [
+    "attn_apply",
+    "attn_lse_reduce",
+    "attn_sdpa",
     "knn",
     "radius_search",
+    "slice_attn_flash_encode",
+    "slice_attn_softmax_reduce",
 ]
