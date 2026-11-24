@@ -40,6 +40,7 @@ from physicsnemo_ops._core.precision import (
     PrecisionName,
     resolve_precision,
 )
+from physicsnemo_ops.ops.attention import backend_serves
 
 
 def _resolve(op: str, route_op: str, precision: Any, allow_tf32: Any) -> int:
@@ -278,8 +279,9 @@ def attn_lse_reduce(
     v_view = as_device_view(v, launch_stream)
     if scale is None:
         scale = float(q_view.shape[3]) ** -0.5
+    scale = float(scale)
     ATTN_LSE_REDUCE.validate(q_view, k_view, v_view, scale)
-    if not _backend.enabled():
+    if not (_backend.enabled() and backend_serves(q_view.dtype, True)):
         from physicsnemo_ops import torch as pno_torch
 
         from .. import _via_torch
@@ -425,8 +427,9 @@ def attn_sdpa(
     v_view = as_device_view(v, launch_stream)
     if scale is None:
         scale = float(q_view.shape[3]) ** -0.5
+    scale = float(scale)
     ATTN_SDPA.validate(q_view, k_view, v_view, scale)
-    if not _backend.enabled():
+    if not (_backend.enabled() and backend_serves(q_view.dtype, True)):
         from physicsnemo_ops import torch as pno_torch
 
         from .. import _via_torch
@@ -568,8 +571,10 @@ def attn_apply(
     if scale is None:
         scale = float(kq_view.shape[3]) ** -0.5
     bias_view = as_device_view(key_bias, launch_stream) if key_bias is not None else None
+    scale = float(scale)
     ATTN_APPLY.validate(kq_view, keys_view, values_view, scale, key_bias=bias_view)
-    if key_bias is not None or not _backend.enabled():
+    served = _backend.enabled() and backend_serves(kq_view.dtype, True)
+    if key_bias is not None or not served:
         from physicsnemo_ops import torch as pno_torch
 
         from .. import _via_torch

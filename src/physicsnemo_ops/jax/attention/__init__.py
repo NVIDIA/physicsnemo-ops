@@ -65,13 +65,36 @@ from physicsnemo_ops._core.precision import (
     resolve_precision,
 )
 from physicsnemo_ops._core.registry import OpDef
-from physicsnemo_ops.ops.attention import ATTN_APPLY, ATTN_LSE_REDUCE, ATTN_SDPA
+from physicsnemo_ops.ops.attention import (
+    ATTN_APPLY,
+    ATTN_LSE_REDUCE,
+    ATTN_SDPA,
+    backend_serves,
+)
 
-from .._dispatch import use_cuda_path
+from .._dispatch import use_cuda_path as _on_cuda
 from .._spec import dtype_code, jax_dtype, spec
 
 # Elements per recompute buffer in the chunked backwards (~64 MB fp32).
 _CHUNK_ELEMS = 1 << 24
+
+
+def use_cuda_path(*arrays: jax.Array) -> bool:
+    """
+    Report whether a call goes to the backend's CUDA handlers.
+
+    Parameters
+    ----------
+    *arrays : jax.Array
+        The call's array operands; the first gives the dtype.
+
+    Returns
+    -------
+    bool
+        The operands are on CUDA with the backend in use, and it serves
+        their dtype there.
+    """
+    return _on_cuda(*arrays) and backend_serves(dtype_code(arrays[0].dtype), True)
 
 
 def _resolve(op: str, route_op: str, precision, allow_tf32) -> PrecisionName:
@@ -163,14 +186,12 @@ def _reference_bhnd(
     tuple
         ``(out, lse)`` with fp32 softmax math and ``out`` in q's dtype.
     """
+    acc = jnp.promote_types(q.dtype, jnp.float32)  # float64 stays float64
     dp = _dot_precision(precision)
-    logits = (
-        jnp.einsum("bhsd,bhnd->bhsn", q.astype(jnp.float32), k.astype(jnp.float32), precision=dp)
-        * scale
-    )
+    logits = jnp.einsum("bhsd,bhnd->bhsn", q.astype(acc), k.astype(acc), precision=dp) * scale
     lse = jax.nn.logsumexp(logits, axis=-1)
     w = jnp.exp(logits - lse[..., None])
-    out = jnp.einsum("bhsn,bhnd->bhsd", w, v.astype(jnp.float32), precision=dp)
+    out = jnp.einsum("bhsn,bhnd->bhsd", w, v.astype(acc), precision=dp)
     return out.astype(q.dtype), lse
 
 
@@ -306,20 +327,21 @@ def _bhnd_chunked_vjp(q, k, v, out, lse, scale, grad_out, precision="tf32"):
     tuple
         ``(dq, dk, dv)`` in the input dtypes.
     """
+    acc = jnp.promote_types(q.dtype, jnp.float32)  # float64 stays float64
     dp = _dot_precision(precision)
     batch, heads, n_q, _ = q.shape
     n_kv = k.shape[2]
-    qf = q.astype(jnp.float32)
-    gof = grad_out.astype(jnp.float32)
-    d_row = (gof * out.astype(jnp.float32)).sum(-1)
+    qf = q.astype(acc)
+    gof = grad_out.astype(acc)
+    d_row = (gof * out.astype(acc)).sum(-1)
     dq = jnp.zeros_like(qf)
     dk_parts = []
     dv_parts = []
     chunk = max(128, min(max(n_kv, 1), _CHUNK_ELEMS // max(1, batch * heads * n_q)))
     for j0 in range(0, n_kv, chunk):
         j1 = min(n_kv, j0 + chunk)
-        k_c = k[:, :, j0:j1].astype(jnp.float32)
-        v_c = v[:, :, j0:j1].astype(jnp.float32)
+        k_c = k[:, :, j0:j1].astype(acc)
+        v_c = v[:, :, j0:j1].astype(acc)
         s_c = jnp.einsum("bhqd,bhnd->bhqn", qf, k_c, precision=dp) * scale
         p_c = jnp.exp(s_c - lse[..., None])
         dv_parts.append(jnp.einsum("bhqn,bhqd->bhnd", p_c, gof, precision=dp).astype(v.dtype))
@@ -465,17 +487,13 @@ def _attn_apply(kq, keys, values, scale, precision):
     jax.Array
         ``out (B, N, H, D)``.
     """
+    acc = jnp.promote_types(kq.dtype, jnp.float32)  # float64 stays float64
     if use_cuda_path(kq, keys, values):
         return _apply_ffi(kq, keys, values, scale, precision)
     dp = _dot_precision(precision)
-    logits = (
-        jnp.einsum(
-            "bnhd,bhsd->bnhs", kq.astype(jnp.float32), keys.astype(jnp.float32), precision=dp
-        )
-        * scale
-    )
+    logits = jnp.einsum("bnhd,bhsd->bnhs", kq.astype(acc), keys.astype(acc), precision=dp) * scale
     w = jax.nn.softmax(logits, axis=-1)
-    out = jnp.einsum("bnhs,bhsd->bnhd", w, values.astype(jnp.float32), precision=dp)
+    out = jnp.einsum("bnhs,bhsd->bnhd", w, values.astype(acc), precision=dp)
     return out.astype(kq.dtype)
 
 
@@ -525,6 +543,7 @@ def _apply_bwd(scale, precision, res, grad_out):
         ``(dkq, dkeys, dvalues)``.
     """
     kq, keys, values = res
+    acc = jnp.promote_types(kq.dtype, jnp.float32)  # float64 stays float64
     precision, strict = backward_policy(
         "apply_bwd", kq.dtype == jnp.float32, precision, use_cuda_path(kq, keys, values)
     )
@@ -533,16 +552,16 @@ def _apply_bwd(scale, precision, res, grad_out):
     dp = _dot_precision(precision)
     batch, n, heads, _ = kq.shape
     n_keys = keys.shape[2]
-    keys_f = keys.astype(jnp.float32)
-    vf = values.astype(jnp.float32)
+    keys_f = keys.astype(acc)
+    vf = values.astype(acc)
     dk = jnp.zeros_like(keys_f)
     dv = jnp.zeros_like(vf)
     dkq_parts = []
     chunk = max(1024, min(max(n, 1), _CHUNK_ELEMS // max(1, batch * heads * n_keys)))
     for t0 in range(0, n, chunk):
         t1 = min(n, t0 + chunk)
-        kq_c = kq[:, t0:t1].astype(jnp.float32)
-        go_c = grad_out[:, t0:t1].astype(jnp.float32)
+        kq_c = kq[:, t0:t1].astype(acc)
+        go_c = grad_out[:, t0:t1].astype(acc)
         s_c = jnp.einsum("bnhd,bhsd->bnhs", kq_c, keys_f, precision=dp) * scale
         p_c = jax.nn.softmax(s_c, axis=-1)
         dv = dv + jnp.einsum("bnhs,bnhd->bhsd", p_c, go_c, precision=dp)

@@ -136,7 +136,8 @@ def _backend_supports(x_mid, fx_mid, w_slice, bias, inv_tau, _high_precision=Tru
     return (
         _backend.enabled()
         and x_mid.is_cuda
-        and all(t.dtype == _BF16 for t in (x_mid, fx_mid, w_slice, bias))
+        and x_mid.dtype == _BF16
+        and fx_mid.dtype == _BF16
         and inv_tau.dtype == torch.float32
         and _device_served(-1 if x_mid.device.index is None else x_mid.device.index)
     )
@@ -206,6 +207,8 @@ def _native_run(x_mid, fx_mid, w_slice, bias, inv_tau, high_precision=True):
         per-row log-sum-exp ``(B, H, N)``.
     """
     acc = _acc(x_mid.dtype)
+    # The projection is used in x_mid's dtype, as the op definition says.
+    w_slice, bias = w_slice.to(x_mid.dtype), bias.to(x_mid.dtype)
     z = torch.einsum("bnhd,sd->bnhs", x_mid.to(acc), w_slice.to(acc)) + bias.to(acc)
     logits = z * inv_tau.to(acc)[:, None]
     lse = torch.logsumexp(logits, dim=-1)
@@ -238,6 +241,7 @@ def _backend_run(x_mid, fx_mid, w_slice, bias, inv_tau, high_precision=True):
     if not _backend_serves(x_mid, w_slice):
         return _native_run(x_mid, fx_mid, w_slice, bias, inv_tau)
     c = _backend.module()
+    w_slice, bias = w_slice.to(x_mid.dtype), bias.to(x_mid.dtype)
     x_mid, fx_mid, w_slice, bias, inv_tau = (
         t.contiguous() for t in (x_mid, fx_mid, w_slice, bias, inv_tau)
     )
@@ -321,6 +325,8 @@ def _composite_backward(x_mid, fx_mid, w_slice, bias, inv_tau, d_acc, d_colsum):
     """
     # Materializes the (B, N, H, S) weights unchunked.
     acc = _acc(x_mid.dtype)
+    # The forward used the projection in x_mid's dtype; its gradient is in acc.
+    w_slice, bias = w_slice.to(x_mid.dtype), bias.to(x_mid.dtype)
     x, fx, w, it = x_mid.to(acc), fx_mid.to(acc), w_slice.to(acc), inv_tau.to(acc)
     z = torch.einsum("bnhd,sd->bnhs", x, w) + bias.to(acc)
     p = torch.softmax(z * it[:, None], dim=-1)
@@ -364,6 +370,7 @@ def _backend_backward(x_mid, fx_mid, w_slice, bias, inv_tau, lse, d_acc, d_colsu
         gradients fp32.
     """
     c = _backend.module()
+    w_slice, bias = w_slice.to(x_mid.dtype), bias.to(x_mid.dtype)
     x_mid, fx_mid, w_slice, bias, inv_tau, lse, d_acc, d_colsum = (
         t.contiguous() for t in (x_mid, fx_mid, w_slice, bias, inv_tau, lse, d_acc, d_colsum)
     )
@@ -554,8 +561,8 @@ def slice_attn_flash_encode(
     args = (
         x_mid,
         fx_mid,
-        w_slice.to(x_mid.dtype),
-        bias.to(x_mid.dtype),
+        w_slice,  # cast inside the op, so the parameter gradients keep their dtype
+        bias,
         inv_tau.reshape(x_mid.shape[2]).to(_acc(x_mid.dtype)),
         high_precision,
     )

@@ -773,7 +773,9 @@ def slice_attn_softmax_reduce(
         spec(scale) if scale is not None else None,
     )
     if scale is not None:
-        scale = scale.reshape(logits.shape[2]).float().contiguous()
+        # float32, or float64 with float64 logits (which the backend never takes).
+        acc = torch_dtype(acc_dtype(dtype_code(logits.dtype)))
+        scale = scale.reshape(logits.shape[2]).to(acc).contiguous()
     args = (logits, fx, bias, scale, prec)
     if torch.compiler.is_compiling():
         token_partial, norm_partial, weights = traced_call(

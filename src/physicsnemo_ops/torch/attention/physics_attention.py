@@ -97,7 +97,7 @@ def slice_attention(
     tokens = (feature_sum / (weight_sum[..., None] + eps)).to(fx_mid.dtype)
 
     # 2. Attention among the slice tokens, (batch, heads, slices, dim_head).
-    q, k, v = torch.nn.functional.linear(tokens, qkv_weight).chunk(3, dim=-1)
+    q, k, v = torch.nn.functional.linear(tokens, qkv_weight.to(tokens.dtype)).chunk(3, dim=-1)
     tokens = attn_sdpa(q, k, v, precision=precision)
 
     # 3. Deslice. The same slice weights as step 1, written as attention of

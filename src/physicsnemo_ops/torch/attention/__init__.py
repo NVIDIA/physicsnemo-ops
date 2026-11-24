@@ -732,11 +732,12 @@ def _sdpa_chunked_backward(q, k, v, out, lse, scale, grad_out, precision="tf32")
     """
     batch, heads, n_q, _ = q.shape
     n_kv = k.shape[2]
-    # GEMMs run in the input dtype; softmax/rescale math stays fp32.
+    # The two logit-shaped products run in fp32 (f64 for f64), as in the
+    # forward: 16-bit logits would not match the saved lse. The products that
+    # give dv and dq/dk run in the input dtype.
     acc = torch.promote_types(q.dtype, torch.float32)  # f64 stays f64
-    gof32 = grad_out.to(acc)
-    d_row = (gof32 * out.to(acc)).sum(-1)  # [B, H, Nq]
-    del gof32
+    q_acc, go_acc = q.to(acc), grad_out.to(acc)
+    d_row = (go_acc * out.to(acc)).sum(-1)  # [B, H, Nq]
     dq = torch.zeros(q.shape, dtype=acc, device=q.device)
     # dk/dv slices are written exactly once: allocate them in the input
     # dtype.
@@ -751,12 +752,11 @@ def _sdpa_chunked_backward(q, k, v, out, lse, scale, grad_out, precision="tf32")
         k_c = k[:, :, j0:j1]
         # In-place chunk algebra keeps at most two (Nq, chunk) fp32
         # buffers live.
-        p32 = mm(q, k_c.transpose(-1, -2)).to(acc).mul_(scale).sub_(lse[..., None]).exp_()
+        p32 = mm(q_acc, k_c.to(acc).transpose(-1, -2)).mul_(scale).sub_(lse[..., None]).exp_()
         p_c = p32.to(q.dtype)
         dv[:, :, j0:j1] = mm(p_c.transpose(-1, -2), grad_out)
         ds32 = (
-            mm(grad_out, v[:, :, j0:j1].transpose(-1, -2))
-            .to(acc)
+            mm(go_acc, v[:, :, j0:j1].to(acc).transpose(-1, -2))
             .sub_(d_row[..., None])
             .mul_(p32)
             .mul_(scale)
@@ -1954,18 +1954,20 @@ def _apply_route_backward(kq, keys, values, out, lse, scale, grad_out, precision
     dk = torch.zeros(keys.shape, dtype=acc, device=keys.device)
     dv = torch.zeros(values.shape, dtype=acc, device=values.device)
     chunk = max(1024, min(n, _CHUNK_ELEMS // max(1, batch * heads * n_keys)))
+    keys_acc, values_acc = keys.to(acc), values.to(acc)
     for t0 in range(0, n, chunk):
         t1 = min(n, t0 + chunk)
         kq_c = kq[:, t0:t1]
         go_c = grad_out[:, t0:t1]
-        # GEMMs in the input dtype at the resolved precision; softmax fp32.
+        # The two logit-shaped products run in fp32 (f64 for f64), as in the
+        # forward; the others in the input dtype at the resolved precision.
         p32 = torch.softmax(
-            _einsum("bnhd,bhsd->bnhs", kq_c, keys, precision).to(acc) * scale,
+            _einsum("bnhd,bhsd->bnhs", kq_c.to(acc), keys_acc, precision) * scale,
             dim=-1,
         )
         p_c = p32.to(kq.dtype)
         dv += _einsum("bnhs,bnhd->bhsd", p_c, go_c, precision).to(acc)
-        ds32 = _einsum("bnhd,bhsd->bnhs", go_c, values, precision).to(acc)
+        ds32 = _einsum("bnhd,bhsd->bnhs", go_c.to(acc), values_acc, precision)
         ds32 = ds32.sub_((ds32 * p32).sum(-1, keepdim=True)).mul_(p32).mul_(scale)
         del p32, p_c
         ds = ds32.to(kq.dtype)
