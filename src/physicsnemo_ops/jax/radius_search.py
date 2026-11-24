@@ -142,15 +142,25 @@ def _radius_search_ffi(
 # (query, point) pairs per chunk of the native search: bounds its memory.
 _PAIR_BUDGET = 1 << 24
 
+_SAMPLE_VOLUME = 1
+_SEED = 0
+
 
 def _radius_search_cpu(
     points: jax.Array,
     queries: jax.Array,
     radius: float,
     max_neighbors: int,
+    sample_mode: int,
 ) -> tuple[jax.Array, jax.Array]:
     """
     Run the chunked brute-force native search (any backend).
+
+    A query with at most ``max_neighbors`` hits returns them in index order.
+    A saturated query returns a random sample of its hits, drawn without
+    replacement from a fixed seed: ``points`` mode draws every hit with the
+    same probability; ``volume`` mode weights the draw so the picks spread
+    over the ball's volume.
 
     Parameters
     ----------
@@ -162,6 +172,8 @@ def _radius_search_cpu(
         Positive finite search radius.
     max_neighbors : int
         Fixed output capacity per query.
+    sample_mode : int
+        Sample-mode code (see ``sample_mode_code``).
 
     Returns
     -------
@@ -173,6 +185,8 @@ def _radius_search_cpu(
     num_points = points.shape[1]
     take = min(num_points, max_neighbors)
     point_ids = jnp.arange(num_points, dtype=jnp.int32)
+    r = np.float32(radius)
+    radius_sq = r * r  # float32, as every other implementation squares it
 
     def one_cloud(cloud):
         """
@@ -181,41 +195,59 @@ def _radius_search_cpu(
         Parameters
         ----------
         cloud : tuple of jax.Array
-            ``(points [N, 3], queries [Q, 3])``.
+            ``(points [N, 3], queries [Q, 3], cloud index)``.
 
         Returns
         -------
         tuple of jax.Array
             ``(indices [Q, take], counts [Q])``.
         """
-        p, qs = cloud
+        p, qs, cloud_index = cloud
+        cloud_key = jax.random.fold_in(jax.random.key(_SEED), cloud_index)
 
-        def row(x):
+        def row(query):
             """
-            Find the first ``take`` hits of one query, in index order.
+            Find up to ``take`` hits of one query.
 
             Parameters
             ----------
-            x : jax.Array
-                ``[3]`` query.
+            query : tuple of jax.Array
+                ``(x [3], query index)``.
 
             Returns
             -------
             tuple of jax.Array
                 ``(indices [take], count)``.
             """
-            d = x - p
-            within = d[:, 0] * d[:, 0] + d[:, 1] * d[:, 1] + d[:, 2] * d[:, 2] <= radius * radius
-            count = jnp.minimum(jnp.sum(within), max_neighbors).astype(jnp.int32)
-            # The smallest hit ids: top_k of the negated ids, misses ranked last.
+            x, query_index = query
+            d = p - x
+            within = d[:, 0] * d[:, 0] + d[:, 1] * d[:, 1] + d[:, 2] * d[:, 2] <= radius_sq
+            hits = jnp.sum(within)
+            # Unsaturated: the smallest hit ids (top_k of the negated ids, misses last).
             neg, _ = jax.lax.top_k(jnp.where(within, -point_ids, -num_points), take)
-            return jnp.where(-neg < num_points, -neg, 0), count
+            # Saturated: the hits with the smallest random keys. Volume mode
+            # weights each hit by the hit count of its octant
+            # (Efraimidis-Spirakis: key = -log(u) / w).
+            u = jax.random.uniform(jax.random.fold_in(cloud_key, query_index), (num_points,))
+            key = -jnp.log1p(-u)
+            if sample_mode == _SAMPLE_VOLUME:
+                octant = (d[:, 0] >= 0) * 4 + (d[:, 1] >= 0) * 2 + (d[:, 2] >= 0)
+                key = key * jnp.zeros(8).at[octant].add(within)[octant]
+            _, picked = jax.lax.top_k(jnp.where(within, -key, -jnp.inf), take)
+            ids = jnp.where(hits > max_neighbors, jnp.sort(picked), -neg)
+            count = jnp.minimum(hits, max_neighbors).astype(jnp.int32)
+            return jnp.where(ids < num_points, ids, 0), count
 
         q = qs.shape[0]
-        return jax.lax.map(row, qs, batch_size=max(1, min(q, _PAIR_BUDGET // max(num_points, 1))))
+        return jax.lax.map(
+            row,
+            (qs, jnp.arange(q)),
+            batch_size=max(1, min(q, _PAIR_BUDGET // max(num_points, 1))),
+        )
 
     if take > 0 and queries.shape[1] > 0:
-        indices, counts = jax.lax.map(one_cloud, (points, queries))
+        clouds = jnp.arange(points.shape[0])
+        indices, counts = jax.lax.map(one_cloud, (points, queries, clouds))
     else:
         indices = jnp.zeros((*queries.shape[:2], take), jnp.int32)
         counts = jnp.zeros(queries.shape[:2], jnp.int32)
@@ -233,6 +265,7 @@ def radius_search(
     queries: Float[jax.Array, "*batch n_queries 3"],
     radius: float,
     max_neighbors: int,
+    *,
     sample: str = "points",
 ) -> tuple[
     Int[jax.Array, "*batch n_queries max_neighbors"],
@@ -254,9 +287,7 @@ def radius_search(
     sample : str, optional
         How the subset is chosen when more than ``max_neighbors`` qualify:
         ``"points"`` (default) follows the input density, ``"volume"`` spreads
-        the picks over the ball's volume. The JAX-native fallback (no backend)
-        ignores it and returns the first ``max_neighbors`` hits in index
-        order.
+        the picks over the ball's volume.
 
     Returns
     -------
@@ -279,7 +310,9 @@ def radius_search(
             points, queries, radius, max_neighbors, sample_mode_code(sample)
         )
     else:
-        indices, counts = _radius_search_cpu(points, queries, radius, max_neighbors)
+        indices, counts = _radius_search_cpu(
+            points, queries, radius, max_neighbors, sample_mode_code(sample)
+        )
     if was_unbatched:
         return indices.squeeze(0), counts.squeeze(0)
     return indices, counts

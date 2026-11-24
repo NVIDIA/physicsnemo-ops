@@ -69,7 +69,7 @@ def _knn_kernel(
     KP: tl.constexpr,  # k rounded up to a power of two (Triton block size)
 ):
     """Find the k nearest points of query ``program_id(0)``."""
-    q = tl.program_id(0)
+    q = tl.program_id(0).to(tl.int64)  # q * k must not wrap in 32 bits
     qx, qy, qz = load_xyz(queries_ptr, q)
 
     # The k best so far. The block has KP >= k slots; the extra slots hold

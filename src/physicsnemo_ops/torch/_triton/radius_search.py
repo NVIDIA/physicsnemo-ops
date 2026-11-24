@@ -90,7 +90,7 @@ def _radius_kernel(
     seed,  # even int32: makes each launch's random streams differ
 ):
     """Count the hits of query ``program_id(0)`` and keep K of them."""
-    q = tl.program_id(0)
+    q = tl.program_id(0).to(tl.int64)  # q * k must not wrap in 32 bits
     qx, qy, qz = load_xyz(queries_ptr, q)
     found = 0
     # This query's random-number state: odd, so never zero.

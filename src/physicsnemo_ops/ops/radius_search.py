@@ -35,6 +35,7 @@ counts.
 from __future__ import annotations
 
 import math
+import numbers
 
 from physicsnemo_ops._core.array import ArraySpec, same_device
 from physicsnemo_ops._core.dtypes import DType, dtype_name
@@ -176,7 +177,8 @@ def _validate(
         raise ValueError("radius_search: points and queries must be C-contiguous")
     if not same_device(points, queries):
         raise ValueError("radius_search: points and queries must be on the same device")
-    if not isinstance(radius, (int, float)) or not math.isfinite(radius) or radius <= 0:
+    is_number = isinstance(radius, numbers.Real) and not isinstance(radius, bool)
+    if not is_number or not math.isfinite(radius) or radius <= 0:
         raise ValueError("radius_search: radius must be a positive finite number")
     if not isinstance(max_neighbors, int) or isinstance(max_neighbors, bool):
         raise TypeError("radius_search: max_neighbors must be an int")

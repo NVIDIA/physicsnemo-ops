@@ -43,9 +43,9 @@ def test_jax_saturated_sample_is_unbiased(sample: str) -> None:
     points = jnp.asarray(rng.random((200_000, 3), dtype=np.float32))
     queries = jnp.asarray((0.2 + 0.6 * rng.random((512, 3))).astype(np.float32))
     radius, max_neighbors = 0.1, 32
-    indices, counts = jax.jit(lambda p, q: radius_search(p, q, radius, max_neighbors))(
-        points, queries
-    )
+    indices, counts = jax.jit(
+        lambda p, q: radius_search(p, q, radius, max_neighbors, sample=sample)
+    )(points, queries)
     counts = np.asarray(counts)
     assert np.all(counts == max_neighbors)
     nb = np.asarray(points)[np.asarray(indices)] - np.asarray(queries)[:, None, :]

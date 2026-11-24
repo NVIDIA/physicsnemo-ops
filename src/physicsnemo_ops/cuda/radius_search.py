@@ -83,7 +83,7 @@ def radius_search(
         from . import _via_torch
 
         return _via_torch.call(  # type: ignore[no-any-return]
-            lambda p, q: torch_radius(p, q, radius, max_neighbors, sample),
+            lambda p, q: torch_radius(p, q, radius, max_neighbors, sample=sample),
             (points, queries),
             stream=launch_stream,
         )

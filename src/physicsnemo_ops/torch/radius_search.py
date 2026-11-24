@@ -340,6 +340,7 @@ def radius_search(
     queries: Float[torch.Tensor, "*batch n_queries 3"],
     radius: float,
     max_neighbors: int,
+    *,
     sample: str = "points",
 ) -> tuple[
     Int[torch.Tensor, "*batch n_queries max_neighbors"],

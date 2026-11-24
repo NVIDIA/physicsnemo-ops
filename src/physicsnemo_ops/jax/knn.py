@@ -97,8 +97,9 @@ def _knn_native(points: jax.Array, queries: jax.Array, k: int) -> tuple[jax.Arra
     *batch, n, _ = points.shape
     q = queries.shape[-2]
     kk = min(k, n)
-    pts = points.reshape(-1, n, 3)
-    qry = queries.reshape(-1, q, 3)
+    clouds = math.prod(batch)  # reshape(-1, ...) cannot infer it when n or q is 0
+    pts = points.reshape(clouds, n, 3)
+    qry = queries.reshape(clouds, q, 3)
 
     def one_cloud(cloud):
         """
@@ -132,8 +133,9 @@ def _knn_native(points: jax.Array, queries: jax.Array, k: int) -> tuple[jax.Arra
             """
             d = p - x
             d2 = d[:, 0] * d[:, 0] + d[:, 1] * d[:, 1] + d[:, 2] * d[:, 2]
+            d2 = jnp.where(jnp.isfinite(d2), d2, jnp.inf)  # a NaN / inf point is no neighbour
             neg_d2, idx = jax.lax.top_k(-d2, kk)  # ties resolve to lowest index
-            return idx, -neg_d2
+            return jnp.where(jnp.isinf(neg_d2), -1, idx), -neg_d2
 
         chunk = max(1, _PAIR_BUDGET // max(n, 1))
         parts = [jax.vmap(row)(qs[lo : lo + chunk]) for lo in range(0, q, chunk)]
