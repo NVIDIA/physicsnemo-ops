@@ -4,9 +4,9 @@ Operations for physics-ML workloads, callable from PyTorch, JAX and CuPy (or
 anything that speaks `__cuda_array_interface__` / DLPack).
 
 ```python
-from physicsnemo_ops.torch import segment_sum  # differentiable, torch.compile / vmap
-from physicsnemo_ops.jax import segment_sum  # jit / grad / vmap
-from physicsnemo_ops.cuda import segment_sum  # CuPy and other CAI / DLPack arrays
+from physicsnemo_ops.torch import scatter  # differentiable, torch.compile / vmap
+from physicsnemo_ops.jax import scatter  # jit / grad / vmap
+from physicsnemo_ops.cuda import scatter  # CuPy and other CAI / DLPack arrays
 ```
 
 `physicsnemo-ops` is pure Python. Every op has an implementation in plain
@@ -29,11 +29,17 @@ DLPack, so it needs PyTorch.
 `PNO_IMPL` selects implementations: `PNO_IMPL=-backend` ignores an installed
 backend, and `PNO_IMPL=knn=native` forces one op.
 
+Ops use their fastest algorithm by default.
+`physicsnemo_ops.use_deterministic_algorithms(True)` (or `PNO_DETERMINISTIC=1`)
+selects bitwise-reproducible ones instead; the torch frontend also honours
+`torch.use_deterministic_algorithms`.
+
 ## Ops
 
-- Segment reductions: `segment_sum`, `segment_min`, `segment_max`, and the CSR
-  family `segment_{sum,mean,var,min,max}_csr`, `segment_broadcast_csr`.
-- Row utilities: `gather_rows`, `scatter_sum_rows`, `unique_rows`, `lookup_rows`.
+- Scatter and segment reductions, with the `torch_scatter` signatures:
+  `scatter(values, index, num_rows, reduce=...)` for an unsorted index and
+  `segment_csr(values, offsets, reduce=...)` / `gather_csr` for sorted rows.
+- Row utilities: `gather_rows`, `unique_rows`, `lookup_rows`.
 - Neighbors: `knn`, `radius_search`.
 - Attention: `attn_sdpa`, `attn_lse_reduce`, `attn_apply`, and the slice
   attention ops `slice_attn_*`.

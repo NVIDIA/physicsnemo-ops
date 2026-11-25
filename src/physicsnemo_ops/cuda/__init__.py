@@ -22,6 +22,8 @@ Accepts anything exposing ``__cuda_array_interface__`` or ``__dlpack__``
 and the reference implementation of the stream/allocator contract.
 """
 
+from physicsnemo_ops.ops.scatter import IndexPlan
+
 from .attention import (
     attn_apply,
     attn_lse_reduce,
@@ -31,13 +33,24 @@ from .attention import (
 )
 from .knn import knn
 from .radius_search import radius_search
+from .scatter import gather_rows, index_plan, scatter
+from .segment_csr import gather_csr, segment_csr
+from .unique_rows import lookup_rows, unique_rows
 
 __all__ = [
+    "IndexPlan",
     "attn_apply",
     "attn_lse_reduce",
     "attn_sdpa",
+    "gather_csr",
+    "gather_rows",
+    "index_plan",
     "knn",
+    "lookup_rows",
     "radius_search",
+    "scatter",
+    "segment_csr",
     "slice_attn_flash_encode",
     "slice_attn_softmax_reduce",
+    "unique_rows",
 ]

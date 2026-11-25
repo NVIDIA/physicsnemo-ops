@@ -18,15 +18,17 @@
 Torch-side dispatch helpers shared by every op.
 
 Each op owns a :class:`~physicsnemo_ops._core.dispatch.Dispatch` table and a
-``torch.library.custom_op``. Three call routes reach the implementations:
+``torch.library.custom_op``. :func:`call_op` is what a public function calls;
+it takes one of three routes to the implementations:
 
-* eager, no transform active: the op's validated arguments go straight to the
-  dispatch table (skips the custom-op machinery);
-* any dispatch feature (autograd, vmap, dispatch modes, subclasses): the
-  custom op, which calls the dispatch table at run time;
 * torch.compile tracing: :func:`traced_call` picks an implementation from
   static facts; ``inline`` ones (framework code) are traced through so the
-  compiler sees and can fuse them, others become one opaque custom-op node.
+  compiler sees and can fuse them, others become one opaque custom-op node;
+* any dispatch feature (:func:`needs_dispatcher`: autograd, vmap, dispatch
+  modes, subclasses, CPU tensors): the custom op, which calls the dispatch
+  table at run time;
+* otherwise: the validated arguments go straight to the dispatch table
+  (skips the custom-op machinery).
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from collections.abc import Callable
 from typing import Any
 
 import torch
+from physicsnemo_ops._core.determinism import are_deterministic_algorithms_enabled
 from physicsnemo_ops._core.dispatch import Dispatch
 
 # Private/dispatch-state probes, with graceful fallbacks: if a future torch
@@ -67,6 +70,97 @@ def traced_call(impls: Dispatch, custom_op: Callable[..., Any], *args: Any) -> A
     if impl.inline:
         return impl.fn(*args)
     return custom_op(*args)
+
+
+def deterministic() -> bool:
+    """
+    Report whether ops must use bitwise-reproducible algorithms.
+
+    Returns
+    -------
+    bool
+        True under ``physicsnemo_ops.use_deterministic_algorithms(True)`` or
+        ``torch.use_deterministic_algorithms(True)``.
+    """
+    return are_deterministic_algorithms_enabled() or torch.are_deterministic_algorithms_enabled()
+
+
+def contiguous_args(*args: Any) -> tuple[Any, ...]:
+    """
+    Make the tensors among an op's arguments contiguous.
+
+    Parameters
+    ----------
+    *args : Any
+        The op's arguments.
+
+    Returns
+    -------
+    tuple
+        The arguments in the same order, each tensor contiguous.
+    """
+    return tuple(a.contiguous() if isinstance(a, torch.Tensor) else a for a in args)
+
+
+def needs_dispatcher(*tensors: torch.Tensor | None) -> bool:
+    """
+    Report whether a call must go through the torch dispatcher.
+
+    Parameters
+    ----------
+    *tensors : torch.Tensor or None
+        The call's tensor arguments.
+
+    Returns
+    -------
+    bool
+        True when a dispatch feature is in play: jit tracing, a functorch
+        transform, a dispatch or function mode, or a tensor that is a
+        subclass, requires grad, or is on the CPU (the custom op's cpu
+        kernel serves it). False for the plain eager CUDA call.
+    """
+    if _jit_is_tracing() or _functorch_active() or _dispatch_mode_depth() > 0:
+        return True
+    present = tuple(t for t in tensors if t is not None)
+    return torch.overrides.has_torch_function(present) or any(
+        type(t) is not torch.Tensor or not t.is_cuda or t.requires_grad for t in present
+    )
+
+
+def call_op(
+    impls: Dispatch,
+    custom_op: Callable[..., Any],
+    prepare: Callable[..., tuple[Any, ...]],
+    *args: Any,
+) -> Any:
+    """
+    Call an op from its public function, by the cheapest route that is correct.
+
+    Parameters
+    ----------
+    impls : Dispatch
+        The op's implementations.
+    custom_op : Callable
+        The op's ``torch.library.custom_op``, which itself runs
+        ``impls(*prepare(*args))``.
+    prepare : Callable
+        Validates the arguments and returns them ready for ``impls``
+        (contiguous tensors), in the same order.
+    *args : Any
+        The call's arguments, as the custom op takes them.
+
+    Returns
+    -------
+    Any
+        The op's result.
+    """
+    # is_compiling() first: dynamo constant-folds it, so the probes in
+    # needs_dispatcher are never traced.
+    if torch.compiler.is_compiling():
+        return traced_call(impls, custom_op, *prepare(*args))
+    if needs_dispatcher(*(a for a in args if isinstance(a, torch.Tensor))):
+        return custom_op(*args)
+    return impls(*prepare(*args))
 
 
 def fresh_outputs(outputs: tuple[Any, ...], inputs: tuple[Any, ...]) -> tuple[Any, ...]:

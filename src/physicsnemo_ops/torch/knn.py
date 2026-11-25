@@ -440,7 +440,7 @@ def knn(
     the Triton or native implementation in this package.
     """
     # Route through the custom op only when a dispatch feature is in play
-    # (see torch/segment_sum.py for the gate rationale). requires_grad is
+    # (see torch/_dispatch.py for the gate rationale). requires_grad is
     # deliberately NOT a gate here: knn is discrete/forward-only, its outputs
     # (indices + squared distances) exist for indexing, and gradients flow
     # through whatever you gather with the indices — not through knn. Both

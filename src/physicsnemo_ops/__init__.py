@@ -29,9 +29,17 @@ except ImportError:  # sdist/editable builds before setuptools_scm runs
     __version__ = "0.0.0"
 
 from . import _backend
+from ._core.determinism import (
+    are_deterministic_algorithms_enabled,
+    use_deterministic_algorithms,
+)
 
 # The compiled backend is optional (the physicsnemo-ops-backend wheel); every
 # op reaches it through this proxy, which honors PNO_IMPL=-backend.
 _C = _backend.C
 
-__all__ = ["__version__"]
+__all__ = [
+    "__version__",
+    "are_deterministic_algorithms_enabled",
+    "use_deterministic_algorithms",
+]

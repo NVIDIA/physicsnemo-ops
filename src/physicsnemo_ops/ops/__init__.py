@@ -28,16 +28,26 @@ from physicsnemo_ops._core.registry import OPS
 from .attention import ATTN_APPLY, ATTN_LSE_REDUCE, ATTN_SDPA
 from .knn import KNN
 from .radius_search import RADIUS_SEARCH
+from .scatter import GATHER_ROWS, INDEX_PLAN, SCATTER
+from .segment_csr import GATHER_CSR, SEGMENT_CSR
 from .slice_attention import SLICE_ATTN_SOFTMAX_REDUCE
 from .slice_flash_encode import SLICE_ATTN_FLASH_ENCODE
+from .unique_rows import LOOKUP_ROWS, UNIQUE_ROWS
 
 __all__ = [
     "ATTN_APPLY",
     "ATTN_LSE_REDUCE",
     "ATTN_SDPA",
+    "GATHER_CSR",
+    "GATHER_ROWS",
+    "INDEX_PLAN",
     "KNN",
+    "LOOKUP_ROWS",
     "OPS",
     "RADIUS_SEARCH",
+    "SCATTER",
+    "SEGMENT_CSR",
     "SLICE_ATTN_FLASH_ENCODE",
     "SLICE_ATTN_SOFTMAX_REDUCE",
+    "UNIQUE_ROWS",
 ]

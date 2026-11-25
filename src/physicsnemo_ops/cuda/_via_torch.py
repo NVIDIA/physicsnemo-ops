@@ -106,3 +106,78 @@ def call(
         tensors = [None if a is None else from_dlpack(a) for a in arrays]
         result = torch_fn(*tensors, *args)
     return _to_caller(result, arrays[0])
+
+
+def call_op(name: str, *args: Any, stream: int | None, **kwargs: Any) -> Any:
+    """
+    Run ``physicsnemo_ops.torch.<name>`` with a generic-frontend call's arguments.
+
+    Parameters
+    ----------
+    name : str
+        The op's name; the torch frontend has the same signature.
+    *args : Any
+        The call's positional arguments. Arrays, and named tuples of arrays
+        (an ``IndexPlan``), become torch tensors; the rest pass through.
+    stream : int or None
+        Raw cudaStream_t to run on; defaults to the caller's current stream.
+    **kwargs : Any
+        The call's options, converted the same way.
+
+    Returns
+    -------
+    Any
+        The op's results, in the framework of the first argument.
+
+    Raises
+    ------
+    BackendUnavailable
+        If torch is not installed.
+    """
+    return call(lambda _first: _run_op(name, args, kwargs), (args[0],), stream=stream)
+
+
+def _as_torch(value: Any) -> Any:
+    """
+    Convert one argument of a generic-frontend call for the torch frontend.
+
+    Parameters
+    ----------
+    value : Any
+        An array, a named tuple of arrays (an ``IndexPlan``), or anything else.
+
+    Returns
+    -------
+    Any
+        Arrays as torch tensors (zero-copy over DLPack); other values unchanged.
+    """
+    import torch
+
+    if isinstance(value, tuple):
+        return type(value)(*map(_as_torch, value))
+    from_dlpack: Any = getattr(torch, "from_dlpack")  # noqa: B009
+    return from_dlpack(value) if hasattr(value, "__dlpack__") else value
+
+
+def _run_op(name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+    """
+    Call ``physicsnemo_ops.torch.<name>`` (inside the caller's stream context).
+
+    Parameters
+    ----------
+    name : str
+        The op's name.
+    args : tuple
+        Positional arguments of the generic-frontend call.
+    kwargs : dict
+        Its options.
+
+    Returns
+    -------
+    Any
+        The torch op's results.
+    """
+    import physicsnemo_ops.torch as pno_torch
+
+    fn = getattr(pno_torch, name)
+    return fn(*map(_as_torch, args), **{k: _as_torch(v) for k, v in kwargs.items()})
