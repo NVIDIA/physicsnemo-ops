@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# physicsnemo's markdownlint policy, adapted: line length matches this
+# repo's 100-column standard.
+default: true
+
+MD007:
+  indent: 2
+MD012:
+  maximum: 1
+MD013:
+  line_length: 100
+  heading_line_length: 100
+  code_block_line_length: 100
+  tables: false
+MD029:
+  style: one_or_ordered
+MD033: false # inline HTML (badges, tables)
+MD041: false # first line need not be a heading (license headers)

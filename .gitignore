@@ -1,0 +1,29 @@
+# Build artifacts
+build/
+dist/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Generated version file (setuptools_scm)
+src/physicsnemo_ops/_version.py
+
+# Environments
+.venv/
+venv/
+
+# Local benchmark results (scripts/bench.py)
+bench-results/
+
+# CI route reports (scripts/ci.sh)
+reports/
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Editors
+.idea/
+.vscode/
+*.swp

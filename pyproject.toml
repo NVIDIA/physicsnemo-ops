@@ -1,0 +1,175 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+[build-system]
+# Pure Python: the compiled backend is the optional physicsnemo-ops-backend
+# wheel, found and dispatched to at run time.
+requires = ["setuptools>=77", "setuptools-scm>=8"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "physicsnemo-ops"
+dynamic = ["version"]
+description = "Framework-agnostic ops for PhysicsNeMo, PyTorch, JAX and CuPy"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "NVIDIA Corporation" }]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Programming Language :: Python :: 3",
+  "Environment :: GPU :: NVIDIA CUDA",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS",
+]
+# Near-zero on purpose: every framework is an optional extra. The compiled
+# backend (physicsnemo-ops-backend) is found and dispatched to at run time
+# when installed (physicsnemo_ops/_backend.py). jaxtyping is annotation-only
+# (pure Python). CUDA 13 only.
+dependencies = ["jaxtyping>=0.3.3"]
+
+[project.optional-dependencies]
+torch = ["torch>=2.13"]
+jax = ["jax>=0.11", "jax[cuda13]>=0.11; sys_platform == 'linux'"]
+cupy = ["cupy-cuda13x>=14"]
+
+# Development only; never published.
+[dependency-groups]
+test = ["pytest>=8", "pytest-xdist", "numpy>=1.26"]
+lint = ["ruff>=0.16", "mypy>=1.13", "pre-commit>=4.5", "interrogate>=1.7"]
+bench = ["pytest-benchmark>=5", "scipy>=1.11"]  # scipy: CPU knn peer (cKDTree)
+dev = [
+  { include-group = "test" },
+  { include-group = "lint" },
+  { include-group = "bench" },
+  "physicsnemo-ops[torch,jax,cupy]",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools_scm]
+version_file = "src/physicsnemo_ops/_version.py"
+# Used when git has no history to read (a fresh clone without tags still
+# works: setuptools_scm then counts commits from 0.1.dev).
+fallback_version = "0.0.0"
+
+[tool.uv]
+# uv only rebuilds the project when these change.
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true } }]
+
+[tool.pytest.ini_options]
+# testpaths keeps plain `pytest` on unit tests only; the benchmark suite runs
+# explicitly via `pytest benchmarks/python --benchmark-only`.
+testpaths = ["tests", "scripts/tests"]
+# Test files share basenames across framework folders (torch/neighbors/test_knn.py,
+# jax/neighbors/test_knn.py): importlib mode needs no __init__.py. tests/ is on the
+# path for the shared helpers (tests/support).
+addopts = ["--import-mode=importlib"]
+pythonpath = ["tests", "benchmarks/python"]
+python_files = ["test_*.py", "bench_*.py"]
+python_functions = ["test_*", "bench_*"]
+markers = [
+  "gpu: requires a CUDA device",
+  "torch: requires PyTorch",
+  "jax: requires JAX",
+  "cupy: requires CuPy",
+  "slow: large-cloud cases (seconds each); deselect with -m 'not slow'",
+  "distributed: multi-GPU / multi-process tests (tests/distributed)",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+# physicsnemo's selection (E, F, S, I, PERF) plus this repo's stricter extras
+# (UP, B, RUF) plus numpy-convention docstring linting (D). F722 must stay
+# ignored for jaxtyping string annotations; S311 matches upstream.
+extend-select = ["I", "UP", "B", "RUF", "S", "PERF", "D"]
+ignore = ["S311", "F722"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.per-file-ignores]
+"src/physicsnemo_ops/jax/__init__.py" = ["E402"]  # FFI registration precedes op imports
+"src/physicsnemo_ops/torch/__init__.py" = ["E402"]  # backend resolved before op imports
+"src/physicsnemo_ops/torch/_triton/*" = ["PIE808"]  # keep kernel loops exactly as tested on GPU
+"benchmarks/**" = ["D103", "S101"]  # per-benchmark docstrings are noise
+"tests/**" = ["S", "D"]  # asserts and subprocesses are the point; docstring-per-test is noise
+"scripts/tests/**" = ["S", "D"]
+"scripts/*" = ["S101", "D103"]
+"tools/*" = ["S603"]
+
+[tool.numpydoc_validation]
+# "all" then exclusions: extended summaries, Examples, and See Also sections
+# are encouraged but not mandatory; one-line summaries may wrap (SS06).
+checks = [
+  "all",
+  "ES01",
+  "EX01",
+  "SA01",
+  "SS06",
+]
+# `\._$`: torch.library registration stubs are conventionally named `_`;
+# they carry one-line docstrings (interrogate) but not full numpy sections.
+# Triton kernels (`_*_kernel`, and their @triton.jit helpers) document their
+# arguments inline: they are launch signatures, not Python APIs.
+exclude = ['\.__init__$', '\._$', '_kernel$']
+
+[tool.interrogate]
+# 100% docstring coverage for library code.
+fail-under = 100
+paths = ["src"]
+ignore-init-method = true
+ignore-magic = true
+ignore-nested-functions = true
+exclude = ["src/physicsnemo_ops/_version.py"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src"]
+
+# The optional frameworks and the backend need not be installed where mypy
+# runs; when they are, mypy type-checks against the real packages.
+# _version.py is generated by setuptools_scm at build time.
+[[tool.mypy.overrides]]
+module = [
+  "cupy",
+  "cupy.*",
+  "torch",
+  "torch.*",
+  "jax",
+  "jax.*",
+  "physicsnemo_ops._version",
+  "physicsnemo_ops_backend",
+  "physicsnemo_ops_backend.*",
+  "triton",
+  "triton.*",
+]
+ignore_missing_imports = true
+
+# Frontend registration callbacks (register_autograd/register_vmap hooks,
+# custom_vjp fwd/bwd) have framework-defined dynamic signatures.
+[[tool.mypy.overrides]]
+module = ["physicsnemo_ops.torch.*", "physicsnemo_ops.jax.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+disallow_untyped_decorators = false
