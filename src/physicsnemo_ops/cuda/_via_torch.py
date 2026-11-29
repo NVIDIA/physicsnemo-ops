@@ -61,6 +61,34 @@ def _to_caller(result: Any, exemplar: Any) -> Any:
     return result
 
 
+def torch_dtype(dtype: Any) -> Any:
+    """
+    Map a NumPy-style dtype (or its name) to the torch dtype.
+
+    Parameters
+    ----------
+    dtype : Any
+        A dtype object, a scalar type such as ``cupy.float32``, or a name
+        such as ``"bfloat16"``; None passes through.
+
+    Returns
+    -------
+    torch.dtype or None
+        The torch dtype of that name.
+    """
+    if dtype is None:
+        return None
+    import numpy as np
+
+    import torch
+
+    try:  # NumPy's reading of the spec: Python float is float64
+        name = np.dtype(dtype).name
+    except TypeError:  # a name NumPy does not know, such as bfloat16
+        name = getattr(dtype, "name", None) or getattr(dtype, "__name__", None) or str(dtype)
+    return getattr(torch, name.rpartition(".")[2])
+
+
 def call(
     torch_fn: Callable[..., Any], arrays: tuple[Any, ...], *args: Any, stream: int | None
 ) -> Any:

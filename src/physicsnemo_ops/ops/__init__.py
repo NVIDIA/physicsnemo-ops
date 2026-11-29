@@ -26,7 +26,10 @@ Importing this package populates the ``OPS`` registry.
 from physicsnemo_ops._core.registry import OPS
 
 from .attention import ATTN_APPLY, ATTN_LSE_REDUCE, ATTN_SDPA
+from .epilogue import EPILOGUE
+from .fused_mlp import FUSED_MLP
 from .knn import KNN
+from .layer_norm import LAYER_NORM, RMS_NORM
 from .radius_search import RADIUS_SEARCH
 from .scatter import GATHER_ROWS, INDEX_PLAN, SCATTER
 from .sdf import SDF_BUILD, SDF_QUERY, SIGNED_DISTANCE_FIELD, SdfStructure
@@ -39,13 +42,17 @@ __all__ = [
     "ATTN_APPLY",
     "ATTN_LSE_REDUCE",
     "ATTN_SDPA",
+    "EPILOGUE",
+    "FUSED_MLP",
     "GATHER_CSR",
     "GATHER_ROWS",
     "INDEX_PLAN",
     "KNN",
+    "LAYER_NORM",
     "LOOKUP_ROWS",
     "OPS",
     "RADIUS_SEARCH",
+    "RMS_NORM",
     "SCATTER",
     "SDF_BUILD",
     "SDF_QUERY",

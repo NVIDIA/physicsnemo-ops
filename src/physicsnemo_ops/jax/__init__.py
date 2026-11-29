@@ -56,7 +56,10 @@ from physicsnemo_ops.ops.sdf import SdfStructure
 from .attention import attn_apply, attn_lse_reduce, attn_sdpa
 from .attention.slice_attention import slice_attn_softmax_reduce
 from .attention.slice_flash_encode import slice_attn_flash_encode
+from .epilogue import epilogue
+from .fused_mlp import fused_mlp
 from .knn import knn
+from .layer_norm import layer_norm, rms_norm
 from .radius_search import radius_search
 from .scatter import gather_rows, index_plan, scatter
 from .sdf import sdf_build, sdf_query, signed_distance_field
@@ -69,12 +72,16 @@ __all__ = [
     "attn_apply",
     "attn_lse_reduce",
     "attn_sdpa",
+    "epilogue",
+    "fused_mlp",
     "gather_csr",
     "gather_rows",
     "index_plan",
     "knn",
+    "layer_norm",
     "lookup_rows",
     "radius_search",
+    "rms_norm",
     "scatter",
     "sdf_build",
     "sdf_query",
