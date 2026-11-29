@@ -14,8 +14,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""segment_min / segment_max: init= include-self semantics vs numpy,
-forward-only enforcement, and opcheck."""
+"""``scatter`` min / max: init= include-self semantics vs numpy,
+the gradient, and opcheck."""
 
 from __future__ import annotations
 

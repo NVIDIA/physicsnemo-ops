@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""segment_sum benchmarks: ours vs each framework's native scatter-add.
+"""``scatter`` sum benchmarks: ours vs each framework's native scatter-add.
 
 The `impl` parameter puts the native baseline on the same chart.
 """
@@ -59,7 +59,7 @@ def _torch_fn(impl, device, dtype, shape, ids):
 @pytest.mark.parametrize("impl", IMPLS)
 def bench_forward(gpu_bench, impl, dtype, shape, ids):
     _skip_f16_hot(dtype, ids)
-    gpu_bench(_torch_fn(impl, "cuda", dtype, shape, ids), group="segment_sum/gpu", peak_mem=True)
+    gpu_bench(_torch_fn(impl, "cuda", dtype, shape, ids), group="scatter_sum/gpu", peak_mem=True)
 
 
 @pytest.mark.gpu
@@ -75,7 +75,7 @@ def bench_forward_half(gpu_bench, dtype, cols, ids):
     arr, seg, s = data.make_problem_cols(10**6, cols, ids)
     x = torch.from_numpy(arr).to("cuda", getattr(torch, dtype))
     i = torch.from_numpy(seg).to("cuda")
-    gpu_bench(lambda: scatter(x, i, s), group="segment_sum/gpu", peak_mem=True)
+    gpu_bench(lambda: scatter(x, i, s), group="scatter_sum/gpu", peak_mem=True)
 
 
 @pytest.mark.gpu
@@ -103,7 +103,7 @@ def bench_dispatch(benchmark, impl):
             return out.index_add_(0, i, x)
 
     timing.torch_warmup(fn)
-    benchmark.group = "segment_sum/dispatch"
+    benchmark.group = "scatter_sum/dispatch"
     benchmark.pedantic(fn, iterations=100, rounds=10, warmup_rounds=0)
     torch.cuda.synchronize()
 
@@ -128,7 +128,7 @@ def bench_backward(gpu_bench, impl, shape, ids):
         y = out.index_add(0, i, x)
     go = torch.ones_like(y)
     gpu_bench(
-        lambda: torch.autograd.grad(y, x, go, retain_graph=True), group="segment_sum/gpu-backward"
+        lambda: torch.autograd.grad(y, x, go, retain_graph=True), group="scatter_sum/gpu-backward"
     )
 
 
@@ -155,7 +155,7 @@ def bench_compiled(gpu_bench, impl):
             return out.index_add_(0, i, x * 2 + 1)
 
     compiled = torch.compile(f, fullgraph=True)
-    gpu_bench(lambda: compiled(x, i), group="segment_sum/gpu-compiled")
+    gpu_bench(lambda: compiled(x, i), group="scatter_sum/gpu-compiled")
 
 
 @pytest.mark.gpu
@@ -183,7 +183,7 @@ def bench_forward_jax(gpu_bench, impl, shape, ids):
     else:
         f = lambda d, i: jax.ops.segment_sum(d, i, num_segments=s)
     fn = jax.jit(f)
-    gpu_bench(lambda: fn(d, i).block_until_ready(), framework="jax", group="segment_sum/gpu-jax")
+    gpu_bench(lambda: fn(d, i).block_until_ready(), framework="jax", group="scatter_sum/gpu-jax")
 
 
 @pytest.mark.gpu
@@ -210,14 +210,14 @@ def bench_forward_cupy(gpu_bench, impl, shape, ids):
             cupyx.scatter_add(out, i, d)
             return out
 
-    gpu_bench(fn, framework="cupy", group="segment_sum/gpu-cupy")
+    gpu_bench(fn, framework="cupy", group="scatter_sum/gpu-cupy")
 
 
 @pytest.mark.torch
 @pytest.mark.parametrize("impl", IMPLS)
 def bench_forward_cpu(benchmark, impl):
     """CPU path vs torch-native, plain wall timing."""
-    benchmark.group = "segment_sum/cpu"
+    benchmark.group = "scatter_sum/cpu"
     fn = _torch_fn(impl, "cpu", "float32", "1e6x8", "spread")
     fn()  # warmup: first call absorbs any lazy init
     benchmark(fn)

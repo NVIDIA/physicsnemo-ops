@@ -57,14 +57,14 @@ def _torch_fn(impl, op, device, shape, ids):
 @pytest.mark.parametrize("op", OPS)
 @pytest.mark.parametrize("impl", IMPLS)
 def bench_forward(gpu_bench, impl, op, shape, ids):
-    gpu_bench(_torch_fn(impl, op, "cuda", shape, ids), group="segment_reduce/gpu")
+    gpu_bench(_torch_fn(impl, op, "cuda", shape, ids), group="scatter_minmax/gpu")
 
 
 @pytest.mark.torch
 @pytest.mark.parametrize("op", OPS)
 @pytest.mark.parametrize("impl", IMPLS)
 def bench_forward_cpu(benchmark, impl, op):
-    benchmark.group = "segment_reduce/cpu"
+    benchmark.group = "scatter_minmax/cpu"
     fn = _torch_fn(impl, op, "cpu", "1e6x8", "spread")
     fn()
     benchmark(fn)

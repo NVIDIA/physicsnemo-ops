@@ -357,9 +357,7 @@ def _setup_context(ctx, inputs, output) -> None:
     """
     logits, fx, bias, scale, precision = inputs
     _, _, weights = output
-    # d_scale = sum dz * logits needs the logits themselves: the 16-bit
-    # weights cannot recover logit differences below their resolution. Kept
-    # only when the scale is trainable.
+    # The logits are kept for d_scale, only when the scale is trainable.
     need_ds = scale is not None and scale.requires_grad
     ctx.save_for_backward(fx, weights, scale, logits if need_ds else None)
     ctx.has_bias = bias is not None
@@ -691,8 +689,7 @@ def _composite_backward(
         if dbias is not None:
             dbias += g.sum(dim=(0, 1))
         if dscale is not None:
-            # Logits relative to slice 0: g from rounded weights does not sum
-            # to zero over S, so a common row offset must cancel exactly.
+            # Subtract slice 0 so a constant row offset cancels.
             lg = logits[:, t0:t1].to(acc)
             dscale += (g * (lg - lg[..., :1])).sum(dim=(0, 1, 3))
         dlogits[:, t0:t1] = (g * sc if sc is not None else g).to(weights.dtype)
@@ -738,7 +735,7 @@ def slice_attn_softmax_reduce(
         Per-head logit multiplier with ``H`` elements in any shape (e.g.
         Transolver's ``1 / clamp(temperature)`` of shape ``(1, 1, H, 1)``),
         differentiable. When it requires grad, the logits are kept for the
-        backward (``d_scale = sum dz * (logits - logits[..., :1])``).
+        backward.
     return_weights : bool, optional
         Also return the softmax weights ``(B, N, H, S)`` in the input dtype.
     precision : {"ieee", "tf32x3", "tf32"} or None, optional

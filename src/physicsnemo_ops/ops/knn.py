@@ -59,8 +59,8 @@ def backend_max_k() -> int:
 
     if _max_k is None:
         module = _backend._load()
-        # A backend that does not report a limit serves k up to 32.
-        _max_k = 0 if module is None else int(getattr(module, "knn_max_k", 32))
+        # A backend that reports no limit is not used for kNN.
+        _max_k = 0 if module is None else int(getattr(module, "knn_max_k", 0))
     return _max_k
 
 

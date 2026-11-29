@@ -19,7 +19,7 @@ Generic CUDA frontend for ``unique_rows`` / ``lookup_rows``.
 
 Accepts any object exposing ``__cuda_array_interface__`` or ``__dlpack__``
 (CuPy, ...). Valid-prefix outputs with a device ``n_unique`` — the
-sync-free form; slice on the caller's side when a host size is needed.
+sync-free form; ``trim=True`` cuts them to size at the cost of one host sync.
 """
 
 from __future__ import annotations

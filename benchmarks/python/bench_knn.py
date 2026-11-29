@@ -82,7 +82,7 @@ def bench_forward_batched(gpu_bench, case):
 
 @pytest.mark.gpu
 @pytest.mark.torch
-@pytest.mark.skipif(not data.FULL, reason="large case: nightly / weekly tier")
+@pytest.mark.skipif(not data.FULL, reason="large case: full tier")
 @pytest.mark.skipif(data.NATIVE_SIZES, reason="8M-point case: backend size tier only")
 def bench_forward_refined_large(gpu_bench):
     """Self kNN on an 8M-point refined shell."""

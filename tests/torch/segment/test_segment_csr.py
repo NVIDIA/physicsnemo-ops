@@ -330,7 +330,7 @@ class TestCpuOnly:
 
 @pytest.mark.torch
 class TestBroadcast:
-    """segment_broadcast_csr: the transpose of segment_sum_csr (index_select by a
+    """gather_csr: the transpose of segment_csr(reduce="sum") (index_select by a
     sorted segment index), with segment_csr(reduce="sum") as its deterministic backward."""
 
     @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
@@ -361,7 +361,7 @@ class TestBroadcast:
 
     @pytest.mark.parametrize("reduce", ["sum", "mean"])
     def test_sum_and_mean_backward_is_broadcast(self, reduce):
-        """segment_sum/mean_csr's backward is segment_broadcast_csr, so the
+        """The sum / mean backward is gather_csr, so the
         double backward is the segment sum again."""
         import torch
         from physicsnemo_ops import torch as pno_torch

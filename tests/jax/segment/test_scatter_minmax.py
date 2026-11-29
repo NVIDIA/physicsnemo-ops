@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""segment_min / segment_max on the JAX frontend: init= composition and jit
+"""``scatter`` min / max on the JAX frontend: init= composition and jit
 vs the numpy oracle."""
 
 from __future__ import annotations

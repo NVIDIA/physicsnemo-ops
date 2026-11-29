@@ -20,7 +20,8 @@ Zero-copy extraction of device-tensor metadata from arbitrary Python objects.
 Order of preference:
 
 1. ``__cuda_array_interface__`` (CAI v2/v3) — CuPy, PyTorch, ...
-2. ``__dlpack__`` — via the compiled ``_C.dlpack_view`` helper, which passes
+2. ``__dlpack__`` — via the compiled ``_C.dlpack_view`` helper (or torch,
+   without the backend), which passes
    our stream to the producer so the producer inserts any synchronization the
    DLPack protocol requires.
 

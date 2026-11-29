@@ -70,7 +70,7 @@ def acc_dtype(x_dtype: DType) -> DType:
     return DType.FLOAT64 if x_dtype == DType.FLOAT64 else DType.FLOAT32
 
 
-def _encode_workspace_bytes(
+def _workspace_bytes(
     batch: int,
     n_tokens: int,
     heads: int,
@@ -80,7 +80,7 @@ def _encode_workspace_bytes(
     device: int = -1,
 ) -> int:
     """
-    Query the backend workspace requirement for encode.
+    Query the backend workspace requirement of the op.
 
     Parameters
     ----------
@@ -240,7 +240,7 @@ SLICE_ATTN_SOFTMAX_REDUCE = register(
         index_dtypes=(),
         abstract_eval=_softmax_reduce_abstract_eval,
         validate=_softmax_reduce_validate,
-        workspace_bytes=_encode_workspace_bytes,
+        workspace_bytes=_workspace_bytes,
         notes=__doc__ or "",
     )
 )

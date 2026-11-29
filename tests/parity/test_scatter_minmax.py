@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""segment_min / segment_max: parity vs numpy across frontends and dtypes."""
+"""``scatter`` min / max: parity vs numpy across frontends and dtypes."""
 
 from __future__ import annotations
 

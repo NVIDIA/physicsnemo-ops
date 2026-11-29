@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""CuPy ``segment_broadcast_csr`` against numpy."""
+"""CuPy ``gather_csr`` against numpy."""
 
 from __future__ import annotations
 

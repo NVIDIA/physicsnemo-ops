@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""gather_rows / scatter_sum_rows: index_select and scatter-sum parity (repeats, empty
+"""gather_rows / the deterministic ``scatter`` sum: index_select and scatter-sum parity (repeats, empty
 rows, CPU and CUDA), mutual-transpose autograd to second order, bitwise repeatable
 and accurate bf16 reductions under deterministic algorithms, plan validation, and
 dispatcher integration (opcheck, fullgraph compile)."""

@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Framework parity for segment_sum: one test body, every frontend, against
+"""Framework parity for the ``scatter`` sum: one test body, every frontend, against
 the numpy reference."""
 
 from __future__ import annotations

@@ -318,7 +318,7 @@ _scatter_sum.defvjp(_sum_fwd, _sum_bwd)
 
 def _extremum_ffi(target: str, values: jax.Array, index: jax.Array, num_rows: int) -> jax.Array:
     """
-    Invoke a compiled segment-reduce XLA FFI handler by target name.
+    Invoke the compiled min / max XLA FFI handler by target name.
 
     Parameters
     ----------

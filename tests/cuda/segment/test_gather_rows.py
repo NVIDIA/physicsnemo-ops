@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""CuPy ``index_plan`` / ``gather_rows`` / ``scatter_sum_rows`` against numpy."""
+"""CuPy ``index_plan`` / ``gather_rows`` / the deterministic ``scatter`` sum against numpy."""
 
 from __future__ import annotations
 

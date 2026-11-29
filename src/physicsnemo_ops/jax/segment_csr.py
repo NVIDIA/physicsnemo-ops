@@ -294,7 +294,7 @@ def _extremum_by_ids(
         return jnp.zeros(shape, values.dtype), jnp.full(shape, -1, jnp.int32)
     row = jnp.arange(num_elements, dtype=jnp.int32).reshape(-1, *([1] * (values.ndim - 1)))
     candidate = jnp.where(jax.lax.stop_gradient(values) == best[ids], row, num_elements)
-    # Rows without entries keep segment_min's identity, which is >= num_elements.
+    # Rows without entries keep the minimum's identity, which is >= num_elements.
     arg = jax.ops.segment_min(candidate, ids, num_segments=num_rows)
     filled = arg < num_elements
     gathered = jnp.take_along_axis(values, jnp.where(filled, arg, 0), axis=0)

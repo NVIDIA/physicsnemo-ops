@@ -39,7 +39,7 @@ selects bitwise-reproducible ones instead; the torch frontend also honours
 - Scatter and segment reductions, with the `torch_scatter` signatures:
   `scatter(values, index, num_rows, reduce=...)` for an unsorted index and
   `segment_csr(values, offsets, reduce=...)` / `gather_csr` for sorted rows.
-- Row utilities: `gather_rows`, `unique_rows`, `lookup_rows`.
+- Row utilities: `gather_rows`, `index_plan`, `unique_rows`, `lookup_rows`.
 - Neighbors: `knn`, `radius_search`.
 - Attention: `attn_sdpa`, `attn_lse_reduce`, `attn_apply`, and the slice
   attention ops `slice_attn_*`.

@@ -54,14 +54,14 @@ from physicsnemo_ops._core.dtypes import DType, dtype_name, is_int
 from physicsnemo_ops._core.registry import OpDef, register
 
 MAX_ROW_WIDTH = 8
-KEY_SPACE_LIMIT = 2**63
+MAX_ROW_VALUES = 2**63
 
 _ROW_DTYPES = (DType.INT32, DType.INT64)
 
 
-def key_envelope_ok(index_bound: int, c: int) -> bool:
+def within_limits(index_bound: int, c: int) -> bool:
     """
-    Report whether ``(index_bound, c)`` is inside the supported envelope.
+    Report whether rows of width ``c`` with values below ``index_bound`` are supported.
 
     Parameters
     ----------
@@ -75,12 +75,12 @@ def key_envelope_ok(index_bound: int, c: int) -> bool:
     bool
         True when ``1 <= c <= 8`` and ``1 <= index_bound**c <= 2**63``.
     """
-    return 1 <= c <= MAX_ROW_WIDTH and index_bound >= 1 and index_bound**c <= KEY_SPACE_LIMIT
+    return 1 <= c <= MAX_ROW_WIDTH and index_bound >= 1 and index_bound**c <= MAX_ROW_VALUES
 
 
 def _check_rows(name: str, rows: ArraySpec, index_bound: int) -> None:
     """
-    Validate one [N, C] integer row tensor and the supported envelope.
+    Validate one [N, C] integer row tensor and its limits.
 
     Parameters
     ----------
@@ -94,7 +94,7 @@ def _check_rows(name: str, rows: ArraySpec, index_bound: int) -> None:
     Raises
     ------
     ValueError
-        If the shape, contiguity, or envelope is invalid.
+        If the shape, contiguity, or a limit is violated.
     TypeError
         If the dtype is not int32/int64.
     """
@@ -104,11 +104,10 @@ def _check_rows(name: str, rows: ArraySpec, index_bound: int) -> None:
         raise TypeError(f"{name}: rows must be int32/int64, got {dtype_name(rows.dtype)}")
     if not is_int(index_bound) or index_bound < 1:
         raise ValueError(f"{name}: index_bound must be a positive int")
-    if not key_envelope_ok(index_bound, rows.shape[1]):
+    if not within_limits(index_bound, rows.shape[1]):
         raise ValueError(
             f"{name}: C must be in [1, 8] and index_bound**C <= 2**63 "
-            f"(got C={rows.shape[1]}, index_bound={index_bound}); use the "
-            "framework unique fallback"
+            f"(got C={rows.shape[1]}, index_bound={index_bound})"
         )
     if not rows.is_c_contiguous():
         raise ValueError(f"{name}: inputs must be C-contiguous")
@@ -161,7 +160,7 @@ def _lookup_validate(reference: ArraySpec, queries: ArraySpec, index_bound: int)
     Raises
     ------
     ValueError
-        If shapes, contiguity, or the envelope are invalid.
+        If shapes, contiguity, or a limit are violated.
     TypeError
         If dtypes are unsupported or mismatched.
     """

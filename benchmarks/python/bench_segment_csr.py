@@ -86,7 +86,7 @@ def _torch_fn(impl, op, device, case):
 @pytest.mark.parametrize("op", data.CSR_OPS_SEL)
 @pytest.mark.parametrize("impl", IMPLS)
 def bench_forward(gpu_bench, impl, op, case):
-    gpu_bench(_torch_fn(impl, op, "cuda", case), group="segment_reduce_csr/gpu")
+    gpu_bench(_torch_fn(impl, op, "cuda", case), group="segment_csr/gpu")
 
 
 @pytest.mark.gpu
@@ -117,7 +117,7 @@ def bench_backward(gpu_bench, impl, op, case):
         values.grad = None
         out.backward(grad, retain_graph=True)
 
-    gpu_bench(bwd, group="segment_reduce_csr/gpu-backward")
+    gpu_bench(bwd, group="segment_csr/gpu-backward")
 
 
 @pytest.mark.torch
@@ -125,7 +125,7 @@ def bench_backward(gpu_bench, impl, op, case):
 @pytest.mark.parametrize("op", data.CSR_OPS_SEL)
 @pytest.mark.parametrize("impl", ["pno", "torch-composite"])
 def bench_forward_cpu(benchmark, impl, op, case):
-    benchmark.group = "segment_reduce_csr/cpu"
+    benchmark.group = "segment_csr/cpu"
     fn = _torch_fn(impl, op, "cpu", case)
     fn()
     benchmark(fn)

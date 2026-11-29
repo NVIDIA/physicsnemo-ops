@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""JAX ``index_plan`` / ``gather_rows`` / ``scatter_sum_rows`` against numpy
+"""JAX ``index_plan`` / ``gather_rows`` / the deterministic ``scatter`` sum against numpy
 and the torch frontend: values, jit, gradients, plan reuse."""
 
 from __future__ import annotations
