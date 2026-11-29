@@ -23,6 +23,7 @@ and the reference implementation of the stream/allocator contract.
 """
 
 from physicsnemo_ops.ops.scatter import IndexPlan
+from physicsnemo_ops.ops.sdf import SdfStructure
 
 from .attention import (
     attn_apply,
@@ -34,11 +35,13 @@ from .attention import (
 from .knn import knn
 from .radius_search import radius_search
 from .scatter import gather_rows, index_plan, scatter
+from .sdf import sdf_build, sdf_query, signed_distance_field
 from .segment_csr import gather_csr, segment_csr
 from .unique_rows import lookup_rows, unique_rows
 
 __all__ = [
     "IndexPlan",
+    "SdfStructure",
     "attn_apply",
     "attn_lse_reduce",
     "attn_sdpa",
@@ -49,7 +52,10 @@ __all__ = [
     "lookup_rows",
     "radius_search",
     "scatter",
+    "sdf_build",
+    "sdf_query",
     "segment_csr",
+    "signed_distance_field",
     "slice_attn_flash_encode",
     "slice_attn_softmax_reduce",
     "unique_rows",

@@ -134,7 +134,28 @@ def call_op(name: str, *args: Any, stream: int | None, **kwargs: Any) -> Any:
     BackendUnavailable
         If torch is not installed.
     """
-    return call(lambda _first: _run_op(name, args, kwargs), (args[0],), stream=stream)
+    # The first array sets the stream default and the framework of the results.
+    first = _arrays(args)[0]
+    return call(lambda _first: _run_op(name, args, kwargs), (first,), stream=stream)
+
+
+def _arrays(value: Any) -> list[Any]:
+    """
+    List the arrays among a call's arguments, looking inside tuples.
+
+    Parameters
+    ----------
+    value : Any
+        An argument, or a tuple of arguments.
+
+    Returns
+    -------
+    list
+        The DLPack-capable objects, in order.
+    """
+    if isinstance(value, (tuple, list)):
+        return [a for item in value for a in _arrays(item)]
+    return [value] if hasattr(value, "__dlpack__") else []
 
 
 def _as_torch(value: Any) -> Any:
@@ -144,7 +165,8 @@ def _as_torch(value: Any) -> Any:
     Parameters
     ----------
     value : Any
-        An array, a named tuple of arrays (an ``IndexPlan``), or anything else.
+        An array, a list, tuple or named tuple of arrays (an ``IndexPlan``,
+        an ``SdfStructure``), or anything else.
 
     Returns
     -------
@@ -153,8 +175,9 @@ def _as_torch(value: Any) -> Any:
     """
     import torch
 
-    if isinstance(value, tuple):
-        return type(value)(*map(_as_torch, value))
+    if isinstance(value, (tuple, list)):
+        items = map(_as_torch, value)
+        return type(value)(*items) if hasattr(value, "_fields") else type(value)(items)
     from_dlpack: Any = getattr(torch, "from_dlpack")  # noqa: B009
     return from_dlpack(value) if hasattr(value, "__dlpack__") else value
 

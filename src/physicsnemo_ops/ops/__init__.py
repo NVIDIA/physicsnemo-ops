@@ -29,6 +29,7 @@ from .attention import ATTN_APPLY, ATTN_LSE_REDUCE, ATTN_SDPA
 from .knn import KNN
 from .radius_search import RADIUS_SEARCH
 from .scatter import GATHER_ROWS, INDEX_PLAN, SCATTER
+from .sdf import SDF_BUILD, SDF_QUERY, SIGNED_DISTANCE_FIELD, SdfStructure
 from .segment_csr import GATHER_CSR, SEGMENT_CSR
 from .slice_attention import SLICE_ATTN_SOFTMAX_REDUCE
 from .slice_flash_encode import SLICE_ATTN_FLASH_ENCODE
@@ -46,8 +47,12 @@ __all__ = [
     "OPS",
     "RADIUS_SEARCH",
     "SCATTER",
+    "SDF_BUILD",
+    "SDF_QUERY",
     "SEGMENT_CSR",
+    "SIGNED_DISTANCE_FIELD",
     "SLICE_ATTN_FLASH_ENCODE",
     "SLICE_ATTN_SOFTMAX_REDUCE",
     "UNIQUE_ROWS",
+    "SdfStructure",
 ]
