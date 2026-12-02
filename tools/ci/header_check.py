@@ -1,5 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
-# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -134,10 +133,6 @@ def check_file_header(
             for year in range(starting_year, current_year + 1):
                 year_line = header_lines[0].format(CURRENT_YEAR=year)
                 if year_line.strip("\n") in line:
-                    year_good = True
-                    break
-                head, _, tail = year_line.partition(".")
-                if (head + " & AFFILIATES." + tail).strip("\n") in line:
                     year_good = True
                     break
             if not year_good:

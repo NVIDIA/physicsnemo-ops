@@ -1,5 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
-# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,9 +23,9 @@ import pytest
 
 jax = pytest.importorskip("jax")
 
-import jax.numpy as jnp  # noqa: E402
+import jax.numpy as jnp
 
-from physicsnemo_ops.jax import IndexPlan, gather_rows, index_plan, scatter  # noqa: E402
+from physicsnemo_ops.jax import IndexPlan, gather_rows, index_plan, scatter
 
 pytestmark = [pytest.mark.jax, pytest.mark.usefixtures("deterministic")]
 

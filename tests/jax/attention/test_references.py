@@ -1,5 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
-# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -26,19 +25,19 @@ import pytest
 jax = pytest.importorskip("jax")
 torch = pytest.importorskip("torch")
 
-import jax.numpy as jnp  # noqa: E402
+import jax.numpy as jnp
 
-from physicsnemo_ops.jax import (  # noqa: E402
+from physicsnemo_ops.jax import (
     attn_apply,
     slice_attn_flash_encode,
     slice_attn_softmax_reduce,
 )
-from physicsnemo_ops.jax.attention.flare_attention import flare_attention  # noqa: E402
-from physicsnemo_ops.jax.attention.physics_attention import slice_attention  # noqa: E402
-from physicsnemo_ops.torch.attention.flare_attention import (  # noqa: E402
+from physicsnemo_ops.jax.attention.flare_attention import flare_attention
+from physicsnemo_ops.jax.attention.physics_attention import slice_attention
+from physicsnemo_ops.torch.attention.flare_attention import (
     flare_attention as torch_flare,
 )
-from physicsnemo_ops.torch.attention.physics_attention import (  # noqa: E402
+from physicsnemo_ops.torch.attention.physics_attention import (
     slice_attention as torch_slice,
 )
 

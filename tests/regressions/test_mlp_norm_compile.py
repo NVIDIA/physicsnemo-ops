@@ -1,5 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
-# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -33,14 +32,14 @@ def no_backend(monkeypatch):
 
 
 jax = pytest.importorskip("jax")
-import jax.numpy as jnp  # noqa: E402
+import jax.numpy as jnp
 
-import physicsnemo_ops.jax as pj  # noqa: E402
-import physicsnemo_ops.torch as pt  # noqa: E402
+import physicsnemo_ops.jax as pj
+import physicsnemo_ops.torch as pt
 
 pytestmark = [pytest.mark.jax, pytest.mark.torch]
 
-from physicsnemo_ops.torch import compiler  # noqa: E402
+from physicsnemo_ops.torch import compiler
 
 F = torch.nn.functional
 

@@ -1,5 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
-# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -83,9 +82,9 @@ class TestJaxTransforms:
         assert np.isfinite(np.asarray(h)).all()
 
     def test_native_fallback_parity(self):
-        import jax.numpy as jnp
-
         import importlib
+
+        import jax.numpy as jnp
 
         # The package attribute of this name is the function; fetch the module.
         mod = importlib.import_module("physicsnemo_ops.jax.segment_csr")

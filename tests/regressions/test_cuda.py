@@ -1,5 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
-# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,9 +23,9 @@ import pytest
 torch = pytest.importorskip("torch")
 cupy = pytest.importorskip("cupy")
 
-import physicsnemo_ops.cuda as pc  # noqa: E402
-import physicsnemo_ops.torch as pt  # noqa: E402
-from physicsnemo_ops import _backend  # noqa: E402
+import physicsnemo_ops.cuda as pc
+import physicsnemo_ops.torch as pt
+from physicsnemo_ops import _backend
 
 pytestmark = [pytest.mark.gpu, pytest.mark.cupy, pytest.mark.torch]
 
