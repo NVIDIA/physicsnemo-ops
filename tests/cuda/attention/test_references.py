@@ -1,5 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
-# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -25,14 +24,14 @@ import pytest
 torch = pytest.importorskip("torch")
 cupy = pytest.importorskip("cupy")
 
-import physicsnemo_ops.cuda as pc  # noqa: E402
-import physicsnemo_ops.torch as pt  # noqa: E402
-from physicsnemo_ops.cuda.attention.flare_attention import flare_attention  # noqa: E402
-from physicsnemo_ops.cuda.attention.physics_attention import slice_attention  # noqa: E402
-from physicsnemo_ops.torch.attention.flare_attention import (  # noqa: E402
+import physicsnemo_ops.cuda as pc
+import physicsnemo_ops.torch as pt
+from physicsnemo_ops.cuda.attention.flare_attention import flare_attention
+from physicsnemo_ops.cuda.attention.physics_attention import slice_attention
+from physicsnemo_ops.torch.attention.flare_attention import (
     flare_attention as torch_flare,
 )
-from physicsnemo_ops.torch.attention.physics_attention import (  # noqa: E402
+from physicsnemo_ops.torch.attention.physics_attention import (
     slice_attention as torch_slice,
 )
 

@@ -1,5 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
-# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -26,9 +25,9 @@ torch = pytest.importorskip("torch")
 jax = pytest.importorskip("jax")
 jnp = pytest.importorskip("jax.numpy")
 
-import physicsnemo_ops  # noqa: E402
-import physicsnemo_ops.jax as pj  # noqa: E402
-import physicsnemo_ops.torch as pt  # noqa: E402
+import physicsnemo_ops
+import physicsnemo_ops.jax as pj
+import physicsnemo_ops.torch as pt
 
 # Ties (rows 1 and 2 of the first column), and an output row without entries.
 VALUES = np.array([[1.0, 5.0], [3.0, 2.0], [3.0, 7.0], [0.0, 0.5]], np.float32)
