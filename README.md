@@ -56,7 +56,9 @@ uv sync            # creates .venv; nothing compiles
 uv run pytest -m "not slow"
 ```
 
-Issues are welcome; this project is not accepting contributions at this time.
+Issues are welcome.
+
+This project is not currently accepting contributions.
 
 ## License
 
