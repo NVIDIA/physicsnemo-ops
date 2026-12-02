@@ -58,7 +58,7 @@ uv run pytest -m "not slow"
 
 Issues are welcome.
 
-This project is not currently accepting contributions.
+This project is currently not accepting contributions.
 
 ## License
 
