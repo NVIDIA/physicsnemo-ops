@@ -242,6 +242,7 @@ def test_torch_sdpa_default_backward_is_tf32(global_tf32, monkeypatch):
 
 
 @pytest.mark.gpu
+@backend_tf32
 def test_torch_default_ignores_fp32_precision_api():
     """The torch >= 2.9 fp32_precision API (global or per-backend) does not
     move the default either. Runs in a subprocess: mixing it with the legacy
