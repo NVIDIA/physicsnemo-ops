@@ -53,6 +53,7 @@ from physicsnemo_ops.ops.scatter import IndexPlan
 from physicsnemo_ops.ops.sdf import SdfStructure
 
 from .attention import attn_apply, attn_lse_reduce, attn_sdpa
+from .attention.neighborhood_attention import attn_na2d
 from .attention.slice_attention import slice_attn_softmax_reduce
 from .attention.slice_flash_encode import slice_attn_flash_encode
 from .epilogue import epilogue
@@ -70,6 +71,7 @@ __all__ = [
     "SdfStructure",
     "attn_apply",
     "attn_lse_reduce",
+    "attn_na2d",
     "attn_sdpa",
     "epilogue",
     "fused_mlp",
