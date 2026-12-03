@@ -155,6 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--devices", default="cpu,cuda", help="devices every route must cover (comma list)"
     )
+    ap.add_argument("--skip-impls", default="", help="implementations not under test (comma list)")
     args = ap.parse_args(argv)
     paths = [
         p for arg in args.paths for p in (sorted(arg.glob("*.json")) if arg.is_dir() else [arg])
@@ -163,7 +164,8 @@ def main(argv: list[str] | None = None) -> int:
     devices = [d for d in args.devices.split(",") if d]
     missing = []
     print(f"{'op':16s} {'impl':10s} " + " ".join(f"{d:>14s}" for d in devices))
-    for op, impl in sorted({(op, impl) for op, impl, _ in m["registered"]}):
+    skip = set(args.skip_impls.split(","))
+    for op, impl in sorted({(op, impl) for op, impl, _ in m["registered"] if impl not in skip}):
         cells = []
         for dev in devices:
             n = m["calls"].get((op, impl, dev), 0)

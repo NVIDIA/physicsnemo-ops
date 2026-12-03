@@ -576,8 +576,8 @@ def test_definitions_hold_the_contract():
 @pytest.mark.gpu
 @pytest.mark.torch
 @pytest.mark.parametrize("sign", SIGNS)
-def test_cpu_and_cuda_bitwise_identical_on_same_structure(sign):
-    """CPU and CUDA queries on the same structure return the same bits."""
+def test_cpu_and_cuda_agree_on_same_structure(sign):
+    """CPU and CUDA queries on the same structure agree: bitwise but for the sqrt."""
     v, f = meshes.make_car_mesh(5)
     st_cpu = sdf_build(_t(v, "cpu"), _t(f, "cpu"))
     st_gpu = _to_device(st_cpu, "cuda")
@@ -587,8 +587,10 @@ def test_cpu_and_cuda_bitwise_identical_on_same_structure(sign):
         a = sdf_query(st_cpu, q, sign=sign, threshold=threshold, return_feature=True)
         b = sdf_query(st_gpu, q.cuda(), sign=sign, threshold=threshold, return_feature=True)
         b = tuple(t.cpu() for t in b)
-        # Distances, closest points, faces and features are bitwise equal.
-        assert torch.equal(a[0].abs(), b[0].abs())
+        # Closest points, faces and features are bitwise equal. Distances agree to
+        # 1 ulp: CPU torch.sqrt runs through MKL, which is not correctly rounded
+        # on AVX-512 hosts.
+        torch.testing.assert_close(a[0].abs(), b[0].abs(), rtol=torch.finfo(a[0].dtype).eps, atol=0)
         assert torch.equal(a[1], b[1])
         assert torch.equal(a[2], b[2])
         assert torch.equal(a[3], b[3])
