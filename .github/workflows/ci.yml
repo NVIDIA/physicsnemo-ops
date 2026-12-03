@@ -95,4 +95,4 @@ jobs:
           pattern: routes-*
           path: reports/routes/
           merge-multiple: true
-      - run: scripts/ci.sh routes
+      - run: scripts/ci.sh routes --skip-impls backend  # the backend is not installed here
