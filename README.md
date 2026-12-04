@@ -22,7 +22,7 @@ pip install physicsnemo-ops[torch]      # or [jax], [cupy]
 uv add physicsnemo-ops --extra torch
 ```
 
-Requires Python >= 3.11; CUDA 13 for GPU use. Without the backend, the generic
+Requires Python >= 3.12; CUDA 13 for GPU use. Without the backend, the generic
 frontend (`physicsnemo_ops.cuda`) runs its ops through the torch frontend over
 DLPack, so it needs PyTorch.
 

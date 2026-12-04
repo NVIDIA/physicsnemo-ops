@@ -26,7 +26,7 @@ description = "Framework-agnostic ops for PhysicsNeMo, PyTorch, JAX and CuPy"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 authors = [{ name = "NVIDIA Corporation" }]
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -48,7 +48,7 @@ cupy = ["cupy-cuda13x>=14"]
 
 # Development only; never published.
 [dependency-groups]
-test = ["pytest>=8", "pytest-xdist", "numpy>=1.26"]
+test = ["pytest>=8", "pytest-xdist", "pytest-cov>=6", "numpy>=1.26"]
 lint = ["ruff>=0.16", "mypy>=1.13", "pre-commit>=4.5", "interrogate>=1.7"]
 bench = ["pytest-benchmark>=5", "scipy>=1.11"]  # scipy: CPU knn peer (cKDTree)
 dev = [
@@ -90,6 +90,11 @@ markers = [
   "slow: large-cloud cases (seconds each); deselect with -m 'not slow'",
   "distributed: multi-GPU / multi-process tests (tests/distributed)",
 ]
+
+[tool.coverage.run]
+source = ["physicsnemo_ops"]
+# CI jobs check out to different paths; store paths relative to the checkout.
+relative_files = true
 
 [tool.ruff]
 line-length = 100
