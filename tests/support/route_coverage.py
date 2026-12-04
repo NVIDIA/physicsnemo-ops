@@ -158,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skip-impls", default="", help="implementations not under test (comma list)")
     args = ap.parse_args(argv)
     paths = [
-        p for arg in args.paths for p in (sorted(arg.glob("*.json")) if arg.is_dir() else [arg])
+        p for arg in args.paths for p in (sorted(arg.rglob("*.json")) if arg.is_dir() else [arg])
     ]
     m = merge(paths)
     devices = [d for d in args.devices.split(",") if d]
