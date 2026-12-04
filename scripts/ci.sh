@@ -24,15 +24,17 @@
 #                  under reports/routes/<mode>.json:
 #                    native   PNO_IMPL=-backend (the implementations in this repo)
 #                    backend  the installed physicsnemo-ops-backend
+#                  and coverage data under reports/coverage/
 #   routes         merge reports/routes/*.json; fail if a registered
 #                  implementation never ran on CPU or CUDA
+#   coverage       combine reports/coverage/ and print a Markdown report
 #
 # GPU tests run when a CUDA device is visible; set PNO_REQUIRE_GPU=1 to make
 # a missing GPU an error. `slow` tests are excluded unless PNO_CI_SLOW=1.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-job="${1:?usage: scripts/ci.sh <lint|build|test <mode>|routes>}"
+job="${1:?usage: scripts/ci.sh <lint|build|test <mode>|routes|coverage>}"
 shift
 
 case "$job" in
@@ -65,11 +67,20 @@ case "$job" in
     # Explicit paths: tests/conftest.py (which adds --route-report) only loads
     # before option parsing when the run names it.
     if [[ $# -eq 0 ]]; then set -- tests scripts/tests; fi
-    uv run --no-sync pytest -p no:cacheprovider -n "${PNO_CI_WORKERS:-2}" \
-      ${marker:+-m "$marker"} --route-report "reports/routes/$mode.json" "$@"
+    mkdir -p reports/coverage
+    COVERAGE_FILE="reports/coverage/.coverage.$mode" \
+      uv run --no-sync pytest -p no:cacheprovider -n "${PNO_CI_WORKERS:-2}" \
+      ${marker:+-m "$marker"} --route-report "reports/routes/$mode.json" \
+      --cov --cov-report= "$@"
     ;;
   routes)
     (cd tests && uv run --no-sync python -m support.route_coverage merge ../reports/routes --check "$@")
+    ;;
+  coverage)
+    # One data file per test job, possibly in per-artifact subfolders.
+    export COVERAGE_FILE=reports/coverage/.coverage
+    find reports/coverage -name '.coverage.*' -print0 | xargs -0 uvx coverage combine --keep >&2
+    uvx coverage report --format=markdown
     ;;
   *)
     echo "unknown job: $job" >&2; exit 2
