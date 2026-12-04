@@ -90,7 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gpu: [l4, a100, h100, rtxpro6000]
+        gpu: [h100, rtxpro6000]  # the GPU runners this repo can use
     runs-on: linux-amd64-gpu-${{ matrix.gpu }}-latest-1
     env:
       PNO_REQUIRE_GPU: "1"
