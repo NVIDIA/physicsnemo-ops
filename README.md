@@ -17,9 +17,10 @@ call runs.
 ## Install
 
 ```bash
-pip install physicsnemo-ops[torch]      # or [jax], [cupy]
+# or [jax], [cupy]:
+pip install "physicsnemo-ops[torch] @ git+https://github.com/NVIDIA/physicsnemo-ops.git"
 # or, with uv:
-uv add physicsnemo-ops --extra torch
+uv add "physicsnemo-ops[torch] @ git+https://github.com/NVIDIA/physicsnemo-ops.git"
 ```
 
 Requires Python >= 3.12; CUDA 13 for GPU use. Without the backend, the generic
