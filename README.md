@@ -10,8 +10,8 @@ from physicsnemo_ops.cuda import scatter  # CuPy and other CAI / DLPack arrays
 ```
 
 `physicsnemo-ops` is pure Python. Every op has an implementation in plain
-framework code. When the optional `physicsnemo-ops-backend` package of compiled
-kernels is installed, ops dispatch to it instead; the backend decides how each
+framework code. When the optional `physicsnemo-ops-backend` package of highly accelerated, CUDA compiled
+kernels is installed (coming soon!), ops dispatch to it instead; the backend decides how each
 call runs.
 
 ## Install
