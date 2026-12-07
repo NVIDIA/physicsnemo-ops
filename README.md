@@ -10,16 +10,17 @@ from physicsnemo_ops.cuda import scatter  # CuPy and other CAI / DLPack arrays
 ```
 
 `physicsnemo-ops` is pure Python. Every op has an implementation in plain
-framework code. When the optional `physicsnemo-ops-backend` package of compiled
-kernels is installed, ops dispatch to it instead; the backend decides how each
+framework code. When the optional `physicsnemo-ops-backend` package of highly accelerated, CUDA compiled
+kernels is installed (coming soon!), ops dispatch to it instead; the backend decides how each
 call runs.
 
 ## Install
 
 ```bash
-pip install physicsnemo-ops[torch]      # or [jax], [cupy]
+# or [jax], [cupy]:
+pip install "physicsnemo-ops[torch] @ git+https://github.com/NVIDIA/physicsnemo-ops.git"
 # or, with uv:
-uv add physicsnemo-ops --extra torch
+uv add "physicsnemo-ops[torch] @ git+https://github.com/NVIDIA/physicsnemo-ops.git"
 ```
 
 Requires Python >= 3.12; CUDA 13 for GPU use. Without the backend, the generic
