@@ -23,6 +23,8 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
+from support.common import PRECISION_TOL
+
 pytestmark = pytest.mark.torch
 
 
@@ -523,7 +525,7 @@ def test_attn_apply_matches_oracle(shape, dtype):
 @pytest.mark.gpu
 def test_attn_apply_strided_and_odd_shapes():
     """Strided kq views match contiguous bitwise; an odd fp32 shape matches the
-    oracle to 1e-5."""
+    oracle at the default (TF32-class) precision."""
     from physicsnemo_ops.cuda import attn_apply
 
     gen = torch.Generator().manual_seed(52)
@@ -543,7 +545,9 @@ def test_attn_apply_strided_and_odd_shapes():
     out = attn_apply(kq, k2, v2, scale=1.0)
     lg = torch.einsum("bnhd,bhsd->bnhs", kq.double(), k2.double())
     ref = torch.einsum("bnhs,bhsd->bnhd", torch.softmax(lg, -1), v2.double())
-    assert rel_err(out, ref) < 1e-5
+    # The backend may serve this shape on tensor cores (TF32); the exact
+    # precisions are checked in tests/torch/attention/test_precision.py.
+    assert rel_err(out, ref) < PRECISION_TOL["tf32"]
 
 
 @pytest.mark.gpu
