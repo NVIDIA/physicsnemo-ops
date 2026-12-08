@@ -1146,6 +1146,76 @@ def _apply_bwd_route(
     )
 
 
+def _aten_sdpa_forward(q, k, v, scale, precision):
+    """
+    Forward via aten's memory-efficient attention kernel, when it can serve the call.
+
+    The native forwards' fast path on CUDA: same math and ``(out, lse)`` as
+    the composite. Served at the precisions the aten backward is also used
+    at (fp16 / bf16, or fp32 at ``"tf32"``); stricter fp32 precisions,
+    other dtypes and devices return None for the composite.
+
+    Parameters
+    ----------
+    q : torch.Tensor
+        Queries ``(B, H, Nq, D)``.
+    k : torch.Tensor
+        Keys ``(B, H, Nkv, D)``.
+    v : torch.Tensor
+        Values ``(B, H, Nkv, D)``.
+    scale : float
+        Attention scale.
+    precision : str
+        Resolved fp32 precision name.
+
+    Returns
+    -------
+    tuple of torch.Tensor or None
+        ``(out, lse)``: ``out (B, H, Nq, D)`` with BNHD-permuted strides,
+        ``lse`` float32 ``(B, H, Nq)``; None when the kernel cannot serve.
+    """
+    if not q.is_cuda or (q.dtype is torch.float32 and precision != "tf32"):
+        return None
+    # shortcut: dynamo cannot trace the SDPAParams check, so compiled graphs keep
+    # the composite; use a static eligibility test if compiled speed matters.
+    if torch.compiler.is_compiling():
+        return None
+    if q.dtype not in (torch.float16, torch.bfloat16, torch.float32):
+        return None
+    # The kernel needs 16-byte-aligned rows; can_use_efficient_attention does not check.
+    if not all(_aligned16(t) for t in (q, k, v)):
+        return None
+    params = torch.backends.cuda.SDPAParams(q, k, v, None, 0.0, False, False)
+    if not torch.backends.cuda.can_use_efficient_attention(params, False):
+        return None
+    out, lse, _, _ = torch.ops.aten._scaled_dot_product_efficient_attention(
+        q, k, v, None, True, scale=scale
+    )
+    return out, lse[..., : q.shape[2]].contiguous()  # the kernel pads the LSE to 32 rows
+
+
+def _aligned16(t: torch.Tensor) -> bool:
+    """
+    Report whether a tensor's rows are 16-byte aligned (unit last stride).
+
+    Parameters
+    ----------
+    t : torch.Tensor
+        An attention operand.
+
+    Returns
+    -------
+    bool
+        True when the base pointer and every non-last stride are 16-byte multiples.
+    """
+    size = t.element_size()
+    return (
+        t.stride(-1) == 1
+        and t.data_ptr() % 16 == 0
+        and all(s * size % 16 == 0 for s in t.stride()[:-1])
+    )
+
+
 def _aten_sdpa_backward(q, k, v, out, lse, scale, grad_out):
     """
     Backward via aten's memory-efficient attention kernel.
@@ -1506,6 +1576,9 @@ def _register_bhnd(kind: str) -> Dispatch:
 
     @impls.register("native", priority=10, inline=True)
     def _(q, k, v, scale, precision="tf32"):
+        fused = _aten_sdpa_forward(q, k, v, scale, precision)
+        if fused is not None:
+            return fused[0].contiguous(), fused[1]
         out, lse = _apply_composite(q.transpose(1, 2), k, v, None, scale, precision)
         return out.transpose(1, 2).contiguous(), lse
 
@@ -1770,6 +1843,9 @@ def _apply_native(kq, keys, values, scale, precision="tf32"):
     tuple of torch.Tensor
         ``(out, lse)``.
     """
+    fused = _aten_sdpa_forward(kq.transpose(1, 2), keys, values, scale, precision)
+    if fused is not None:
+        return fused[0].transpose(1, 2), fused[1]  # BNHD strides: contiguous (B, N, H, D)
     return _apply_composite(kq, keys, values, None, scale, precision)
 
 
