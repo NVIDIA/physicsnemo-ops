@@ -42,8 +42,8 @@ selects bitwise-reproducible ones instead; the torch frontend also honours
   `segment_csr(values, offsets, reduce=...)` / `gather_csr` for sorted rows.
 - Row utilities: `gather_rows`, `index_plan`, `unique_rows`, `lookup_rows`.
 - Neighbors: `knn`, `radius_search`.
-- Attention: `attn_sdpa`, `attn_lse_reduce`, `attn_apply`, and the slice
-  attention ops `slice_attn_*`.
+- Attention: `attn_sdpa`, `attn_lse_reduce`, `attn_apply`, the slice
+  attention ops `slice_attn_*`, and 2D neighborhood attention `attn_na2d`.
 - Layers: `fused_mlp`, `layer_norm`, `rms_norm`, `epilogue`.
 - Geometry: `sdf_build`, `sdf_query`, `signed_distance_field`.
 

@@ -1278,6 +1278,70 @@ EPILOGUE = OpSpec(
     call=_epilogue_public,
 )
 
+
+# ------------------------------------------------------------- attn_na2d
+
+
+def _na2d_prep(q, k, v, kernel_size):
+    from physicsnemo_ops.torch.attention.neighborhood_attention import _prep_call
+
+    return _prep_call(q, k, v, kernel_size, None, None)
+
+
+def _na2d_cases(device):
+    g = _gen(39)
+    out = []
+    for dtype in (torch.float32, torch.float64, torch.float16, torch.bfloat16):
+        for b, h, w, heads, d, ks in ((2, 9, 13, 2, 16, (3, 5)), (1, 12, 10, 3, 24, 7)):
+            q, k, v = (torch.randn(b, h, w, heads, d, generator=g) for _ in range(3))
+            args = tuple(t.to(dtype) for t in (q, k, v))
+            out.append(Case(f"{str(dtype)[6:]}-{h}x{w}x{d}-k{ks}", (*args, ks)))
+    return _to(device, out)
+
+
+def _na2d_reference(q, k, v, kernel_size):
+    kh, kw = (kernel_size, kernel_size) if isinstance(kernel_size, int) else kernel_size
+    b, h, w, heads, d = q.shape
+    ys = (torch.arange(h) - kh // 2).clamp(0, h - kh)
+    xs = (torch.arange(w) - kw // 2).clamp(0, w - kw)
+    yy = torch.arange(h).repeat_interleave(w)
+    xx = torch.arange(w).repeat(h)
+    row = (yy[None] >= ys[yy][:, None]) & (yy[None] < ys[yy][:, None] + kh)
+    col = (xx[None] >= xs[xx][:, None]) & (xx[None] < xs[xx][:, None] + kw)
+    qf, kf, vf = (t.double().reshape(b, h * w, heads, d).transpose(1, 2) for t in (q, k, v))
+    logits = (qf @ kf.transpose(-1, -2)) * d**-0.5
+    p = torch.softmax(logits.masked_fill(~(row & col).to(q.device), float("-inf")), dim=-1)
+    return (p @ vf).transpose(1, 2).reshape(b, h, w, heads, d)
+
+
+def _na2d_grad_case(device):
+    g = _gen(40)
+    q, k, v = (torch.randn(1, 5, 6, 2, 4, generator=g, dtype=torch.float64) for _ in range(3))
+    return (q.to(device), k.to(device), v.to(device), 3), (0, 1, 2)
+
+
+def _na2d_vmap_cases(device):
+    g = _gen(41)
+    q, k, v = (torch.randn(3, 2, 7, 9, 2, 16, generator=g) for _ in range(3))
+    return [((0, 0, 0, None), (q.to(device), k.to(device), v.to(device), 3))]
+
+
+ATTN_NA2D = OpSpec(
+    name="attn_na2d",
+    module="attention.neighborhood_attention",
+    public="attn_na2d",
+    custom_op="_attn_na2d_op",
+    impls="attn_na2d_impls",
+    prep=_na2d_prep,
+    cases=_na2d_cases,
+    reference=_na2d_reference,
+    check=_attn_check,
+    grad_case=_na2d_grad_case,
+    vmap_cases=_na2d_vmap_cases,
+    op_args=_na2d_prep,
+    vmap_check=lambda a, b, _: torch.testing.assert_close(a, b, rtol=3e-3, atol=3e-3),
+)
+
 SPECS = [
     SEGMENT_SUM,
     KNN,
@@ -1296,4 +1360,5 @@ SPECS = [
     SLICE_FLASH_ENCODE,
     LAYER_NORM,
     EPILOGUE,
+    ATTN_NA2D,
 ]

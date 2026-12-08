@@ -29,6 +29,7 @@ from .epilogue import EPILOGUE
 from .fused_mlp import FUSED_MLP
 from .knn import KNN
 from .layer_norm import LAYER_NORM, RMS_NORM
+from .neighborhood_attention import ATTN_NA2D
 from .radius_search import RADIUS_SEARCH
 from .scatter import GATHER_ROWS, INDEX_PLAN, SCATTER
 from .sdf import SDF_BUILD, SDF_QUERY, SIGNED_DISTANCE_FIELD, SdfStructure
@@ -40,6 +41,7 @@ from .unique_rows import LOOKUP_ROWS, UNIQUE_ROWS
 __all__ = [
     "ATTN_APPLY",
     "ATTN_LSE_REDUCE",
+    "ATTN_NA2D",
     "ATTN_SDPA",
     "EPILOGUE",
     "FUSED_MLP",
