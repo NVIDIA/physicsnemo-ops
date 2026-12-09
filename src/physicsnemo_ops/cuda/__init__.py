@@ -32,6 +32,7 @@ from .attention import (
     slice_attn_softmax_reduce,
 )
 from .epilogue import epilogue
+from .farthest_point_sampling import farthest_point_sampling
 from .fused_mlp import fused_mlp
 from .knn import knn
 from .layer_norm import layer_norm, rms_norm
@@ -48,6 +49,7 @@ __all__ = [
     "attn_lse_reduce",
     "attn_sdpa",
     "epilogue",
+    "farthest_point_sampling",
     "fused_mlp",
     "gather_csr",
     "gather_rows",

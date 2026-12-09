@@ -399,6 +399,27 @@ def make_knn_batch(layout: str, batch: int, n: int, q: int, seed: int = 0):
     return np.ascontiguousarray(pts), np.ascontiguousarray(qry)
 
 
+# ---------------------------------------------------- farthest_point_sampling
+
+# (layout, points, samples). The refined shell at N = 4 * samples is the
+# shape of a remeshing call.
+_FPS_LAYOUTS = {"uniform": _uniform_cloud, "refined": _refined_surface}
+FPS_CASES = (
+    [("uniform", 2_048, 256)]
+    if SMOKE
+    else [("uniform", 4_096, 512), ("uniform", 100_000, 4_096), ("refined", 400_000, 100_000)]
+    + ([("uniform", 1_000_000, 16_384), ("refined", 2_000_000, 500_000)] if FULL else [])
+)
+FPS_BATCH_CASES = [(4, 1_024, 128)] if SMOKE else [(64, 4_096, 512)]
+
+
+@_cache
+def make_fps_cloud(layout: str, n: int, batch: int = 1, seed: int = 0):
+    """Float32 clouds ``(batch, n, 3)`` of one layout."""
+    rng = np.random.default_rng(seed)
+    return np.stack([_FPS_LAYOUTS[layout](rng, n) for _ in range(batch)])
+
+
 # ------------------------------------------------------------------- sdf
 
 # Meshes: car-like superellipsoid icospheres (tests/support/sdf_meshes.py); faces =
