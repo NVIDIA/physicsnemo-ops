@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Navigation for this repo's docs. The PhysicsNeMo docs template creates this file
+# once; `copier update` never changes it. Paths are relative to this file.
+
+navigation:
+  - section: About
+    skip-slug: true
+    contents:
+      - page: Overview
+        path: ../../pages/index.mdx
+        slug: overview
+      - page: Ecosystem
+        path: ../../pages/ecosystem.mdx
+        slug: ecosystem
+  - section: Get Started
+    slug: get-started
+    contents:
+      - page: Install
+        path: ../../pages/get-started/install.mdx
+        slug: install
+      - page: Quickstart
+        path: ../../pages/get-started/quickstart.mdx
+        slug: quickstart
+  - section: User Guide
+    slug: user-guide
+    path: ../../pages/user-guide/index.mdx
+    contents:
+      - page: Supported Operations
+        path: ../../pages/user-guide/operations.mdx
+        slug: operations
+      - page: Framework Integration
+        path: ../../pages/user-guide/frameworks.mdx
+        slug: frameworks
+      # Draft kept on disk until compiler fusion is ready:
+      # - page: PyTorch Compiler Backend
+      #   path: ../../pages/user-guide/torch-compiler.mdx
+      #   slug: torch-compiler
+      - page: Dispatch, Precision, and Determinism
+        path: ../../pages/user-guide/dispatch-and-determinism.mdx
+        slug: dispatch-and-determinism
+  - section: Examples
+    slug: examples
+    path: ../../pages/examples/index.mdx
+    contents:
+      - page: kNN Point-Cloud Layers
+        path: ../../pages/examples/knn-point-cloud.mdx
+        slug: knn-point-cloud
+      - page: Radius Search Message Passing
+        path: ../../pages/examples/radius-search-gnn.mdx
+        slug: radius-search-gnn
+  # API pages are generated from docs/api/*.md by `make -C docs pages`.
+  - folder: ../generated/api-reference
+    title: API Reference
+  - page: Release Notes
+    path: ../../pages/release-notes.mdx
+    slug: release-notes
+  - section: Resources
+    slug: resources
+    contents:
+      - page: FAQ
+        path: ../../pages/resources/faq.mdx
+        slug: faq
+      - page: Support
+        path: ../../pages/resources/support.mdx
+        slug: support

@@ -1,0 +1,21 @@
+---
+title: "PhysicsNeMo Ops User Guide"
+description: "Fundamental operations, framework integration, and runtime controls in PhysicsNeMo Ops."
+---
+
+This guide covers the core concepts and day-to-day usage of PhysicsNeMo Ops: what primitives the library provides, how they integrate into PyTorch, JAX, and CuPy/DLPack workflows, and how to control dispatch, precision, and determinism.
+
+<CardGroup cols={2}>
+  <Card title="Supported Operations" icon="fa-solid fa-cubes" href="/user-guide/operations">
+    Reference overview of all op families, supported reductions, activations, and contracts.
+  </Card>
+  <Card title="Framework Integration" icon="fa-solid fa-plug" href="/user-guide/frameworks">
+    How PyTorch, JAX, and CuPy/DLPack frontends handle autograd, compilation, vmap, and zero-copy interop.
+  </Card>
+  <Card title="Dispatch, Precision, and Determinism" icon="fa-solid fa-sliders" href="/user-guide/dispatch-and-determinism">
+    How implementations are chosen at runtime, PNO_IMPL overrides, fp32 precision, and bitwise reproducibility.
+  </Card>
+  <Card title="Examples" icon="fa-solid fa-route" href="/examples">
+    Tested recipes for building kNN and radius-search point-cloud layers in PyTorch and JAX.
+  </Card>
+</CardGroup>

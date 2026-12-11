@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Managed by the PhysicsNeMo docs template. Pull updates with `copier update`.
+name: Docs
+
+on:
+  pull_request:
+    paths: ["docs/**", "mkdocs.yml", ".github/workflows/docs*.yml", ".github/actions/setup-docs/**"]
+  push:
+    branches: [main]
+    # API pages come from docstrings, so changes to Python files publish too.
+    # mkdocs.yml has the navigation of repos that keep MkDocs pages.
+    paths: ["docs/**", "**/*.py", "mkdocs.yml", ".github/workflows/docs*.yml", ".github/actions/setup-docs/**"]
+  # "Run workflow" in the Actions tab publishes main.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-docs
+      - run: make -C docs setup check
+
+  # Pull requests from forks don't get the Fern token. A maintainer adds the
+  # docs-preview label to preview them instead (docs-preview.yml).
+  preview:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: docs-preview-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Fern builds past releases from their tags
+      - uses: ./.github/actions/setup-docs
+      - run: make -C docs setup
+      - run: bash docs/fern/scripts/preview.sh
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          FERN_TOKEN: ${{ secrets.DOCS_FERN_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: docs-publish
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Fern builds past releases from their tags
+      - uses: ./.github/actions/setup-docs
+      - run: make -C docs setup
+      - run: make -C docs publish
+        env:
+          FERN_TOKEN: ${{ secrets.DOCS_FERN_TOKEN }}

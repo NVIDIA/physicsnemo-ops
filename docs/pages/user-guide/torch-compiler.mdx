@@ -1,0 +1,58 @@
+---
+title: "PyTorch Compiler Backend"
+description: "Automatically rewrite standard PyTorch graphs onto PhysicsNeMo Ops with torch.compile(..., backend='physicsnemo')."
+---
+
+Importing `physicsnemo_ops.torch.compiler` registers an opt-in `torch.compile` backend named `"physicsnemo"`. Instead of rewriting model code by hand to call `fused_mlp`, `epilogue`, `layer_norm`, or `rms_norm`, you can keep plain `torch.nn` modules and let the compiler backend match and rewrite those patterns automatically on the TorchDynamo FX graph.
+
+```python
+import torch
+import physicsnemo_ops.torch.compiler  # registers backend="physicsnemo"
+
+compiled_model = torch.compile(model, backend="physicsnemo")
+```
+
+## How It Fits into `torch.compile`
+
+The `"physicsnemo"` backend runs as a graph rewrite pass between TorchDynamo and TorchInductor:
+
+1. **TorchDynamo** captures your PyTorch model into a torch-level FX graph.
+2. **`physicsnemo_ops.torch.compiler.rewrite`** applies the rewrite rules in order (`fused_mlp` → `epilogue` → `residual_norm`) in place.
+3. **AOTAutograd** traces forward and backward graphs after the rewrite, so both inference and training work out of the box.
+4. **TorchInductor** (or a custom `inner` backend) compiles the rewritten graph.
+
+After rewriting, each emitted op follows normal PhysicsNeMo Ops dispatch: native implementations inline so Inductor can fuse them with surrounding ops, while compiled backend implementations stay a single opaque custom-op node.
+
+The PhysicsNeMo Ops compiler is in *addition* to PyTorch, not a replacement: components of your model that torch accelerates already will still get compiled with the `"physicsnemo"` backend. 
+
+## Rewrite Rules
+
+Rules run in the order listed in `physicsnemo_ops.torch.compiler.RULES = ("fused_mlp", "epilogue", "residual_norm")`:
+
+| Rule | Pattern matched | Rewritten to | Matching constraints |
+| --- | --- | --- | --- |
+| `fused_mlp` | `linear -> act -> linear [-> act -> linear] [-> act]` | `fused_mlp` | Floating-point input; 2+ layers (up to the backend's layer limit when active); one activation kind (`silu`, `relu`, `gelu` / `gelu_tanh`, `sigmoid`, `tanh`); non-inplace; intermediate activations used once |
+| `epilogue` | Trailing `* scale`, `+ residual`, `.to(dtype)` on a rewritten MLP | `fused_mlp` epilogue parameters (`scale`, `residual`, `out_dtype`) | Single-use MLP output; scalar float/int `scale`; matching shape and dtype for `residual`; floating-point `out_dtype` |
+| `residual_norm` | `layer_norm(a + b)` or `rms_norm(a + b)` | Fused residual `layer_norm` / `rms_norm` returning `(out, a + b)` | Last-axis normalization (`len(normalized_shape) == 1`); matching shapes and floating-point dtypes for `a`, `b`, and norm parameters; preserves `a + b` if consumed by downstream skip connections |
+
+## Selecting Rules and Custom Inner Backends
+
+Use `make_backend` to enable a subset of rules or to plug in a different inner compiler backend instead of Inductor:
+
+```python
+from physicsnemo_ops.torch.compiler import make_backend
+
+# Only fuse residual norms; leave MLP numerics unchanged
+norm_only = make_backend(rules=("residual_norm",))
+compiled = torch.compile(model, backend=norm_only)
+```
+
+To inspect which rules fire on a captured `torch.fx.GraphModule`, call `rewrite(gm, rules=...)` directly — it returns a `dict[str, int]` with the match count for each rule.
+
+## Why the Backend Is Opt-In
+
+Rewriting standard `F.linear` chains into `fused_mlp` can change floating-point rounding (for example, using TF32 tensor cores on `float32` inputs). Making `"physicsnemo"` an explicit `torch.compile(..., backend="physicsnemo")` choice keeps standard PyTorch numerics untouched unless you opt in.
+
+## Next Steps
+
+Check the full `rewrite` and `make_backend` signatures in the [PyTorch API Reference](/api-reference/torch).

@@ -1,0 +1,56 @@
+---
+title: "PhysicsNeMo Ops Documentation"
+description: "Framework-agnostic physics-ML operations callable from PyTorch, JAX, and CuPy/DLPack."
+---
+
+NVIDIA PhysicsNeMo Ops (`physicsnemo-ops`) provides core computational primitives for physics-ML workloads — including scatter and CSR segment reductions, spatial neighbor search, linear-complexity attention building blocks, fused MLPs, residual norms, and mesh signed distance fields — through a single contract across PyTorch, JAX, and CuPy.
+
+The package is pure Python. Every operation ships with a native framework implementation (and Triton GPU kernels where applicable) so models run out of the box on CPU or GPU. When the optional `physicsnemo-ops-backend` package of compiled CUDA kernels is installed, calls dispatch to it automatically with the same API and numerical contract.
+
+## Skip Ahead
+
+<CardGroup cols={2}>
+  <Card title="Install" icon="fa-solid fa-download" href="/get-started/install">
+    Install PhysicsNeMo Ops with PyTorch, JAX, or CuPy extras.
+  </Card>
+  <Card title="Quickstart" icon="fa-solid fa-play" href="/get-started/quickstart">
+    Call your first op across PyTorch, JAX, and CuPy in a few minutes.
+  </Card>
+  <Card title="User Guide" icon="fa-solid fa-book" href="/user-guide">
+    Explore supported op families, framework integration, and dispatch controls.
+  </Card>
+  <Card title="Examples" icon="fa-solid fa-route" href="/examples">
+    Build kNN and radius-search point-cloud layers in PyTorch and JAX.
+  </Card>
+  <Card title="API Reference" icon="fa-solid fa-code" href="/api-reference">
+    Function signatures and docstrings generated from the source.
+  </Card>
+</CardGroup>
+
+## Supported Op Families
+
+PhysicsNeMo Ops focuses on the recurring bottlenecks in neural operators, mesh and point-cloud networks, and physics transformers:
+
+- **Scatter and segment reductions** — `scatter`, `segment_csr`, `gather_csr`, `gather_rows`, and reusable `index_plan` for unsorted and CSR-sorted graph/mesh reductions.
+- **Row utilities** — `unique_rows` and `lookup_rows` for deduplicating and indexing bounded integer tuples such as mesh edges or faces.
+- **Spatial neighbors** — exact 3D `knn` and `radius_search` over batched point clouds.
+- **Attention and slice attention** — `attn_sdpa`, `attn_lse_reduce`, `attn_apply`, `slice_attn_softmax_reduce`, and `slice_attn_flash_encode` for linear-complexity physics transformers (such as Transolver and FLARE).
+- **Layers and epilogues** — `fused_mlp`, `layer_norm`, `rms_norm` (with fused residual add), and `epilogue`.
+- **Geometry** — `sdf_build`, `sdf_query`, and `signed_distance_field` for exact signed distance queries against triangle meshes.
+
+## Core Concepts
+
+Every op is defined once in a framework-free specification (`OpDef`) that fixes its input validation, output shapes, and dtypes. Three thin frontends expose the exact same ops using each framework's native conventions:
+
+- **`physicsnemo_ops.torch`** — registered via `torch.library.custom_op` with autograd, `torch.compile`, and `vmap` support.
+- **`physicsnemo_ops.jax`** — `jit`, `grad`, and `vmap` compatible, routing to XLA FFI custom calls when the compiled backend is active.
+- **`physicsnemo_ops.cuda`** — zero-copy, non-differentiable interface for CuPy and any array exposing `__cuda_array_interface__` or `__dlpack__`.
+
+Import only the frontend you use: the top-level `physicsnemo_ops` package never imports PyTorch, JAX, or CuPy on its own.
+
+## Learn More
+
+- [How PhysicsNeMo Ops fits into PhysicsNeMo](/ecosystem)
+- [Supported Operations](/user-guide/operations)
+- [Framework Integration](/user-guide/frameworks)
+- [GitHub repository](https://github.com/NVIDIA/physicsnemo-ops)

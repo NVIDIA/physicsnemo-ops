@@ -21,7 +21,9 @@ repos:
     hooks:
       - id: ruff-check
         args: [--fix]
+        exclude: ^docs/fern/scripts/  # the docs template's; `copier update` owns them
       - id: ruff-format
+        exclude: ^docs/fern/scripts/
 
   - repo: local
     hooks:
@@ -30,7 +32,9 @@ repos:
         entry: python tools/ci/header_check.py
         language: python
         files: \.(py|pyi|yaml|yml|toml)$
-        exclude: ^(src/physicsnemo_ops/_version\.py|uv\.lock)
+        # The docs template's files keep its two-line header; `copier update` owns them.
+        exclude: >-
+          ^(src/physicsnemo_ops/_version\.py|uv\.lock|\.copier-answers\.yml|docs/fern/docs\.yml|docs/fern/scripts/|\.github/actions/setup-docs/|\.github/workflows/docs(-preview)?\.yml)
 
       - id: interrogate
         name: interrogate (docstring coverage, src/ at 100%)

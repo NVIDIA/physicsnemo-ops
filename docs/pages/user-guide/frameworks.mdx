@@ -1,0 +1,41 @@
+---
+title: "Framework Integration"
+description: "How PhysicsNeMo Ops integrates with PyTorch, JAX, and CuPy/DLPack."
+---
+
+PhysicsNeMo Ops separates **what an op computes** from **how a framework traces, differentiates, and allocates tensors**. Every op has a single framework-free contract (`OpDef`) and three zero-copy frontends.
+
+## PyTorch (`physicsnemo_ops.torch`)
+
+The PyTorch frontend registers ops using `torch.library.custom_op` (requiring PyTorch `>= 2.13`) with full support for PyTorch's execution stack:
+
+- **Autograd**: Differentiable ops register custom backward passes. Attention ops support both first-order gradients (using fused or chunked flash-style recomputation without materializing $N \times N$ matrices) and double backward (`create_graph=True`) via composite differentiation.
+- **`torch.compile`**: Every op registers a `register_fake` abstract evaluation rule derived from its `OpDef`. When `torch.compile` traces a call, dispatch selects an implementation using static facts (device, dtype, shapes, installed backend):
+  - Native implementations marked `inline=True` are traced through so TorchInductor can fuse them with surrounding ops.
+  - Compiled backend implementations remain a single opaque custom-op node in the graph.
+- **`torch.vmap`**: Vectorized mapping is supported across the op set (for example, attention ops fold the vmapped axis into the batch dimension).
+- **Dispatch fast path**: In eager mode on CUDA without autograd or tracing active, ops bypass dispatcher overhead and invoke the selected implementation directly.
+
+## JAX (`physicsnemo_ops.jax`)
+
+The JAX frontend exposes the same op set with native JAX transformations:
+
+- **`jax.jit`**, **`jax.grad`** (custom VJPs), and **`jax.vmap`** work across the differentiable ops.
+- **XLA FFI integration**: When the optional `physicsnemo-ops-backend` wheel is installed and enabled, importing `physicsnemo_ops.jax` registers the backend's CUDA FFI handlers with `jax.ffi.register_ffi_target` so jitted XLA programs invoke the compiled kernels zero-copy on the active CUDA stream.
+- **CPU fallback**: On CPU-only JAX installations (or when `PNO_IMPL=-backend` is set), ops seamlessly run their native `jax.numpy` implementations.
+
+<Note>
+JAX reads runtime flags such as `physicsnemo_ops.use_deterministic_algorithms(...)` at trace time. A `jax.jit`-compiled function retains the determinism setting that was active when it was traced.
+</Note>
+
+## CuPy and Generic CUDA Arrays (`physicsnemo_ops.cuda`)
+
+The `physicsnemo_ops.cuda` frontend is a raw, non-differentiable interface for any array object exposing `__cuda_array_interface__` or `__dlpack__` (such as CuPy arrays):
+
+- **Zero-copy**: Inputs and outputs stay on device without host transfers.
+- **Standalone execution**: When `physicsnemo-ops-backend` is installed, ops launch directly on the active CUDA stream using the caller's device allocator. Without the compiled backend installed, `physicsnemo_ops.cuda` executes through the PyTorch frontend over DLPack (which requires PyTorch in the environment).
+- **Use cases**: Ideal for simulation pre/post-processing pipelines, CuPy-based solvers, geometry queries (`sdf_build` / `sdf_query`), and neighbor search (`knn` / `radius_search`) outside a deep-learning training loop.
+
+## Lazy Imports and Dependency Isolation
+
+Importing `physicsnemo_ops` never imports `torch`, `jax`, or `cupy`. Each framework is imported only when its subpackage (`physicsnemo_ops.torch`, `physicsnemo_ops.jax`, or `physicsnemo_ops.cuda`) is imported. This keeps startup fast and lets projects install only the extra they need.

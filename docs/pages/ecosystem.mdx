@@ -1,0 +1,28 @@
+---
+title: "PhysicsNeMo Ops in the PhysicsNeMo Ecosystem"
+description: "Where PhysicsNeMo Ops sits in the PhysicsNeMo family and how it integrates with ML frameworks."
+---
+
+## PhysicsNeMo Ops within PhysicsNeMo
+
+PhysicsNeMo Ops is the low-level operator library for the [NVIDIA PhysicsNeMo](https://docs.nvidia.com/physicsnemo/latest/) ecosystem. It separates reusable, performance-critical numerical primitives — neighbor search, sparse scatter/gather reductions, linear-complexity attention primitives, fused MLPs, residual norms, and triangle-mesh signed distance fields — from higher-level model architectures and training recipes.
+
+Because `physicsnemo-ops` has near-zero required dependencies (only pure-Python `jaxtyping` for shape annotations), PhysicsNeMo models and standalone user codebases can depend on it without pulling in unused ML frameworks or requiring a C++/CUDA toolchain at install time.
+
+## Framework Integrations
+
+PhysicsNeMo Ops exposes the same op set across three framework frontends:
+
+| Frontend | Target ecosystem | Capabilities |
+| --- | --- | --- |
+| `physicsnemo_ops.torch` | PyTorch (`>= 2.13`) | Autograd (first-order and double backward where supported), `torch.compile`, `vmap` |
+| `physicsnemo_ops.jax` | JAX (`>= 0.11`) | `jit`, `grad`, `vmap`, XLA FFI custom-call integration when the backend is active |
+| `physicsnemo_ops.cuda` | CuPy (`>= 14`) and CAI/DLPack arrays | Zero-copy execution over `__cuda_array_interface__` and `__dlpack__` (raw, non-differentiable) |
+
+Each frontend is loaded lazily: importing `physicsnemo_ops.torch` does not import JAX or CuPy, and importing `physicsnemo_ops` alone imports none of them.
+
+## Optional Accelerated Backend
+
+`physicsnemo-ops` is pure Python and works standalone using native framework implementations (plus Triton kernels on CUDA for ops such as `knn` and `radius_search`).
+
+When the optional `physicsnemo-ops-backend` wheel of compiled CUDA kernels is installed, every frontend detects it at runtime and dispatches eligible calls to it automatically. Your model code does not change between pure-Python execution and accelerated backend execution, and you can toggle or pin implementations at any time with the `PNO_IMPL` environment variable. See [Dispatch, Precision, and Determinism](/user-guide/dispatch-and-determinism) for details.

@@ -1,0 +1,20 @@
+---
+title: "PhysicsNeMo Ops Release Notes"
+description: "Changes in each PhysicsNeMo Ops release."
+---
+
+## Unreleased (Pre-Release)
+
+PhysicsNeMo Ops is currently in alpha (`Development Status :: 3 - Alpha`) as a pure-Python package with framework-native and Triton implementations, plus runtime dispatch to the upcoming optional `physicsnemo-ops-backend` wheel of compiled CUDA kernels.
+
+### Highlights
+
+- **Core op families** under a single framework-free contract (`OpDef`):
+  - Scatter and CSR segment reductions (`scatter`, `index_plan`, `gather_rows`, `segment_csr`, `gather_csr`)
+  - Row utilities (`unique_rows`, `lookup_rows`)
+  - Spatial neighbors (`knn`, `radius_search`)
+  - Attention and slice attention (`attn_sdpa`, `attn_lse_reduce`, `attn_apply`, `slice_attn_softmax_reduce`, `slice_attn_flash_encode`), plus reference `physics_attention` and `flare_attention` compositions
+  - Layers and epilogues (`fused_mlp`, `layer_norm`, `rms_norm`, `epilogue`)
+  - Triangle-mesh signed distance fields (`sdf_build`, `sdf_query`, `signed_distance_field`)
+- **Three zero-copy frontends**: `physicsnemo_ops.torch` (`torch.library.custom_op`, autograd, `torch.compile`, `vmap`), `physicsnemo_ops.jax` (`jit`, `grad`, `vmap`, XLA FFI), and `physicsnemo_ops.cuda` (CuPy and `__cuda_array_interface__` / DLPack).
+- **Runtime controls**: `PNO_IMPL` for per-op or global implementation selection, `precision=` for `float32` attention matmuls, and `use_deterministic_algorithms` / `PNO_DETERMINISTIC=1` for bitwise reproducibility.

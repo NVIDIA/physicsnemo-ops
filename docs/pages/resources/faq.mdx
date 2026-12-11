@@ -1,0 +1,28 @@
+---
+title: "PhysicsNeMo Ops FAQ"
+description: "Answers to common questions about PhysicsNeMo Ops."
+---
+
+## Do I need a CUDA compiler or `physicsnemo-ops-backend` to use PhysicsNeMo Ops?
+
+No. `physicsnemo-ops` is pure Python and installs without compiling anything. Every op ships with a native framework implementation (and Triton GPU kernels on CUDA for ops like `knn` and `radius_search`). When the optional `physicsnemo-ops-backend` wheel is installed, ops dispatch to its compiled CUDA kernels automatically with no code changes.
+
+## Does importing `physicsnemo_ops` import PyTorch, JAX, or CuPy?
+
+No. The top-level `physicsnemo_ops` package never imports any ML framework. Each framework is imported only when you import its frontend subpackage (`physicsnemo_ops.torch`, `physicsnemo_ops.jax`, or `physicsnemo_ops.cuda`).
+
+## Why does `physicsnemo_ops.cuda` require PyTorch when the compiled backend is not installed?
+
+Without `physicsnemo-ops-backend`, the generic `physicsnemo_ops.cuda` frontend runs ops through the PyTorch frontend zero-copy over DLPack. Once the compiled backend is installed, `physicsnemo_ops.cuda` launches directly on the CUDA stream without PyTorch.
+
+## How can I force a specific implementation or disable the compiled backend?
+
+Set the `PNO_IMPL` environment variable. For example, `PNO_IMPL=-backend` ignores an installed backend everywhere, and `PNO_IMPL=knn=native` forces the native implementation for `knn`. See [Dispatch, Precision, and Determinism](/user-guide/dispatch-and-determinism) for the full syntax.
+
+## How do I get bitwise-reproducible results?
+
+Call `physicsnemo_ops.use_deterministic_algorithms(True)` or set `PNO_DETERMINISTIC=1`. In PyTorch, `physicsnemo_ops.torch` also honors `torch.use_deterministic_algorithms(True)`.
+
+## Where can I get help or report a bug?
+
+See [Support](/resources/support) for links to GitHub Issues and GitHub Discussions.

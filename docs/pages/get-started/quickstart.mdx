@@ -1,0 +1,64 @@
+---
+title: "PhysicsNeMo Ops Quickstart"
+description: "Run your first PhysicsNeMo Ops calls in PyTorch, JAX, and CuPy."
+---
+
+## Prerequisites
+
+Install PhysicsNeMo Ops with the extra for your framework (`[torch]`, `[jax]`, or `[cupy]`). See [Install](/get-started/install) for setup instructions. The snippets below run on either CPU or CUDA.
+
+## Run an Op in Your Framework
+
+Every op shares the same name and signature across frontends. Here is a scatter reduction (`scatter`) — a common primitive for aggregating edge messages onto mesh nodes — in all three frontends.
+
+<Tabs>
+
+<Tab title="PyTorch">
+
+<Code src="../../../tests/docs/snippets/quickstart_scatter_torch.py" lines="16-999" title="scatter (PyTorch)" />
+
+</Tab>
+
+<Tab title="JAX">
+
+<Code src="../../../tests/docs/snippets/quickstart_scatter_jax.py" lines="16-999" title="scatter (JAX)" />
+
+</Tab>
+
+<Tab title="CuPy / CUDA">
+
+<Code src="../../../tests/docs/snippets/quickstart_scatter_cupy.py" lines="16-999" title="scatter (CuPy)" />
+
+</Tab>
+
+</Tabs>
+
+## Compose Multiple Ops with Compilation, `vmap`, and Autodiff
+
+Because every op registers native abstract evaluation, batching, and differentiation rules, multi-op pipelines compose directly with `torch.compile`, `torch.vmap`, and autograd in PyTorch — and with `jax.jit`, `jax.vmap`, and `jax.grad` in JAX.
+
+<Tabs>
+
+<Tab title="PyTorch (compile + vmap + backward)">
+
+This example batches a `radius_search` → `gather_rows` → `scatter` neighborhood pooling block across point clouds using `torch.vmap`, compiles the batched graph with `torch.compile`, and differentiates through it with `.backward()`:
+
+<Code src="../../../tests/docs/snippets/quickstart_compose_torch.py" lines="16-999" title="radius_search + compile + vmap + backward (PyTorch)" />
+
+</Tab>
+
+<Tab title="JAX (jit + vmap + grad)">
+
+This example batches a `knn` → `gather_rows` → `scatter` pooling block across point clouds with `jax.vmap`, compiles it with `jax.jit`, and computes feature gradients with `jax.grad`:
+
+<Code src="../../../tests/docs/snippets/quickstart_compose_jax.py" lines="16-999" title="knn + jit + vmap + grad (JAX)" />
+
+</Tab>
+
+</Tabs>
+
+## Next Steps
+
+- Browse all op families in [Supported Operations](/user-guide/operations).
+- Learn how each frontend handles tracing, compilation, and autograd in [Framework Integration](/user-guide/frameworks).
+- See complete layer implementations in [Examples](/examples).
