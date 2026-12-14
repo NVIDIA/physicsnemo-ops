@@ -26,7 +26,7 @@ description = "Framework-agnostic ops for PhysicsNeMo, PyTorch, JAX and CuPy"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 authors = [{ name = "NVIDIA Corporation" }]
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -43,7 +43,10 @@ dependencies = ["jaxtyping>=0.3.3"]
 
 [project.optional-dependencies]
 torch = ["torch>=2.13"]
-jax = ["jax>=0.11", "jax[cuda13]>=0.11; sys_platform == 'linux'"]
+jax = [
+  "jax>=0.11; python_version >= '3.12'",
+  "jax[cuda13]>=0.11; sys_platform == 'linux' and python_version >= '3.12'",
+]
 cupy = ["cupy-cuda13x>=14"]
 
 # Development only; never published.
