@@ -26,6 +26,7 @@ from physicsnemo_ops._core.registry import OPS
 
 from .attention import ATTN_APPLY, ATTN_LSE_REDUCE, ATTN_SDPA
 from .epilogue import EPILOGUE
+from .farthest_point_sampling import FARTHEST_POINT_SAMPLING
 from .fused_mlp import FUSED_MLP
 from .knn import KNN
 from .layer_norm import LAYER_NORM, RMS_NORM
@@ -42,6 +43,7 @@ __all__ = [
     "ATTN_LSE_REDUCE",
     "ATTN_SDPA",
     "EPILOGUE",
+    "FARTHEST_POINT_SAMPLING",
     "FUSED_MLP",
     "GATHER_CSR",
     "GATHER_ROWS",
