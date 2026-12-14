@@ -13,9 +13,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import jax
 import jax.numpy as jnp
 
+import jax
 from physicsnemo_ops.jax import gather_rows, knn, scatter
 
 

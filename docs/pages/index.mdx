@@ -3,9 +3,11 @@ title: "PhysicsNeMo Ops Documentation"
 description: "Framework-agnostic physics-ML operations callable from PyTorch, JAX, and CuPy/DLPack."
 ---
 
-NVIDIA PhysicsNeMo Ops (`physicsnemo-ops`) provides core computational primitives for physics-ML workloads — including scatter and CSR segment reductions, spatial neighbor search, linear-complexity attention building blocks, fused MLPs, residual norms, and mesh signed distance fields — through a single contract across PyTorch, JAX, and CuPy.
+NVIDIA PhysicsNeMo Ops (`physicsnemo-ops`) provides core computational primitives for physics-ML workloads - including spatial neighbor search, linear-complexity attention building blocks, fused MLPs, residual norms, scatter and CSR segment reductions, and mesh signed distance fields - through a single interface across PyTorch, JAX, and CuPy.
 
-The package is pure Python. Every operation ships with a native framework implementation (and Triton GPU kernels where applicable) so models run out of the box on CPU or GPU. When the optional `physicsnemo-ops-backend` package of compiled CUDA kernels is installed, calls dispatch to it automatically with the same API and numerical contract.
+Every operation ships with a native framework implementation (and Triton GPU kernels where applicable) so models run out of the box on CPU or GPU. When the optional `physicsnemo-ops-backend` package of compiled CUDA kernels is installed, calls dispatch to it automatically with the same API and numerical contract.
+
+> `physicsnemo-ops` is currently available open source on github.  The optional, optimized backend of compiled CUDA kernels will be available soon!
 
 ## Skip Ahead
 
@@ -18,9 +20,6 @@ The package is pure Python. Every operation ships with a native framework implem
   </Card>
   <Card title="User Guide" icon="fa-solid fa-book" href="/user-guide">
     Explore supported op families, framework integration, and dispatch controls.
-  </Card>
-  <Card title="Examples" icon="fa-solid fa-route" href="/examples">
-    Build kNN and radius-search point-cloud layers in PyTorch and JAX.
   </Card>
   <Card title="API Reference" icon="fa-solid fa-code" href="/api-reference">
     Function signatures and docstrings generated from the source.

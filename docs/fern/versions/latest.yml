@@ -52,19 +52,31 @@ navigation:
       - page: Dispatch, Precision, and Determinism
         path: ../../pages/user-guide/dispatch-and-determinism.mdx
         slug: dispatch-and-determinism
-  - section: Examples
-    slug: examples
-    path: ../../pages/examples/index.mdx
-    contents:
-      - page: kNN Point-Cloud Layers
-        path: ../../pages/examples/knn-point-cloud.mdx
-        slug: knn-point-cloud
-      - page: Radius Search Message Passing
-        path: ../../pages/examples/radius-search-gnn.mdx
-        slug: radius-search-gnn
+  # Draft kept on disk until examples are ready to publish:
+  # - section: Examples
+  #   slug: examples
+  #   path: ../../pages/examples/index.mdx
+  #   contents:
+  #     - page: kNN Point-Cloud Layers
+  #       path: ../../pages/examples/knn-point-cloud.mdx
+  #       slug: knn-point-cloud
+  #     - page: Radius Search Message Passing
+  #       path: ../../pages/examples/radius-search-gnn.mdx
+  #       slug: radius-search-gnn
   # API pages are generated from docs/api/*.md by `make -C docs pages`.
-  - folder: ../generated/api-reference
-    title: API Reference
+  - section: API Reference
+    slug: api-reference
+    path: ../generated/api-reference/index.mdx
+    contents:
+      - page: PyTorch Frontend
+        path: ../generated/api-reference/torch.mdx
+        slug: torch
+      - page: JAX Frontend
+        path: ../generated/api-reference/jax.mdx
+        slug: jax
+      - page: CUDA / CuPy Frontend
+        path: ../generated/api-reference/cuda.mdx
+        slug: cuda
   - page: Release Notes
     path: ../../pages/release-notes.mdx
     slug: release-notes

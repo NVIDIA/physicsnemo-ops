@@ -13,10 +13,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import torch.nn as nn
-
 import torch
 from physicsnemo_ops.torch import fused_mlp, gather_rows, radius_search, rms_norm, scatter
+from torch import nn
 
 
 class RadiusMessagePassingLayer(nn.Module):
