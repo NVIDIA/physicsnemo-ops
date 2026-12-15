@@ -28,7 +28,8 @@ from physicsnemo_ops.ops.radius_search import RADIUS_SEARCH, sample_mode_code
 
 from . import _radius_search_native as _native
 from . import _triton
-from ._spec import spec, torch_dtype
+from ._spec import spec
+from .knn import _pad_to_3d, torch_dtype
 
 
 def _validate_and_normalize(
@@ -76,18 +77,6 @@ def _validate_and_normalize(
 
 
 radius_search_impls = Dispatch("radius_search")
-
-
-def _pad_to_3d(points: torch.Tensor, queries: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """Zero-pad 1D or 2D point clouds to 3D for the 3D backend and Triton kernels."""
-    dim = points.shape[-1]
-    if dim == 3:
-        return points, queries
-    pad = (0, 3 - dim)
-    return (
-        torch.nn.functional.pad(points, pad).contiguous(),
-        torch.nn.functional.pad(queries, pad).contiguous(),
-    )
 
 
 @radius_search_impls.register(
