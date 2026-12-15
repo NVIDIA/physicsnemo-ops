@@ -244,7 +244,7 @@ def _sdf_grid_kernel(
                             start = tl.load(cell_start_ptr + cid)
                             end = tl.load(cell_start_ptr + cid + 1)
                             for t in range(start, end):
-                                t64 = t.to(tl.int64)
+                                t64 = tl.cast(t, tl.int64)
                                 ax = tl.load(tri_a_ptr + t64 * 3 + 0)
                                 ay = tl.load(tri_a_ptr + t64 * 3 + 1)
                                 az = tl.load(tri_a_ptr + t64 * 3 + 2)
@@ -289,7 +289,7 @@ def _sdf_grid_kernel(
             out_dy = tl.maximum(tl.maximum(oy - py, py - (oy + G * sy)), 0.0)
             out_dz = tl.maximum(tl.maximum(oz - pz, pz - (oz + G * sz)), 0.0)
             # Lower bound: either along the ring axis or from outside-box distance.
-            ring_lb = tl.maximum(r.to(tl.float32) * s_min - max_rad, 0.0)
+            ring_lb = tl.maximum(tl.cast(r, tl.float32) * s_min - max_rad, 0.0)
             box_lb = tl.maximum(
                 tl.sqrt(out_dx * out_dx + out_dy * out_dy + out_dz * out_dz) - max_rad,
                 0.0,
