@@ -201,6 +201,7 @@ def _sdf_grid_kernel(
     best_qz = float("nan")
     best_face = tl.full((), _NO_FACE, tl.int32)
     best_feat = tl.full((), _F_MISS, tl.int32)
+    best_dim = tl.full((), 3, tl.int32)
 
     # Only visit rings while a closer triangle could still exist.
     done = 0
@@ -239,10 +240,19 @@ def _sdf_grid_kernel(
                                     px, py, pz, ax, ay, az, bx, by, bz, tcx, tcy, tcz
                                 )
                                 orig_f = tl.load(tri_orig_ptr + t64)
+                                feat_dim = tl.where(
+                                    feat >= _F_VERTEX0,
+                                    0,
+                                    tl.where(feat >= _F_EDGE0, 1, 2),
+                                )
                                 better = (
                                     (d2 < best_d2)
-                                    | ((d2 == best_d2) & (feat < best_feat))
-                                    | ((d2 == best_d2) & (feat == best_feat) & (orig_f < best_face))
+                                    | ((d2 == best_d2) & (feat_dim < best_dim))
+                                    | (
+                                        (d2 == best_d2)
+                                        & (feat_dim == best_dim)
+                                        & (orig_f < best_face)
+                                    )
                                 )
                                 best_d2 = tl.where(better, d2, best_d2)
                                 best_qx = tl.where(better, qx, best_qx)
@@ -250,6 +260,7 @@ def _sdf_grid_kernel(
                                 best_qz = tl.where(better, qz, best_qz)
                                 best_face = tl.where(better, orig_f, best_face)
                                 best_feat = tl.where(better, feat, best_feat)
+                                best_dim = tl.where(better, feat_dim, best_dim)
 
             # Lower bound on distance to any triangle whose centroid is in ring >= r + 1.
             # Distance from query p to the nearest point of any cell in ring >= r + 1 is
