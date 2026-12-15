@@ -374,7 +374,8 @@ def query(
 
     # SIGN_PSEUDO_NORMAL: compute Baerentzen-Aanaes pseudo-normals (sync-free)
     # and sign only the Q winning hits.
-    assert sign_mode == _SIGN_PSEUDO_NORMAL
+    if sign_mode != _SIGN_PSEUDO_NORMAL:
+        raise ValueError(f"Unsupported sign_mode for Triton SDF: {sign_mode}")
     vertex_pn, edge_pn = _sdf_native._pseudo_normals(
         faces_c, vertices.shape[0], a, b, c, normal
     )

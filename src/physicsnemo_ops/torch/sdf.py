@@ -454,7 +454,7 @@ def _triton_query_supports(
     accuracy: float,
     threshold: float,
 ) -> bool:
-    """True when the Triton grid SDF kernel can serve this query."""
+    """Report whether the Triton grid SDF kernel can serve this query."""
     from physicsnemo_ops.ops.sdf import SIGN_MODES
 
     return (
