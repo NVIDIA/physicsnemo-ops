@@ -974,7 +974,7 @@ class TestSdfTriton:
         vt, ft = _t(v, "cuda"), _t(f, "cuda")
         q = torch.rand(1024, 3, device="cuda") * 4.0 - 2.0
 
-        (s_t, c_t, f_t, feat_t), (s_r, c_r, f_r, feat_r) = self._run_both(
+        (s_t, c_t, f_t, _feat_t), (s_r, c_r, f_r, _feat_r) = self._run_both(
             vt, ft, q, max_dist=0.25, sign_mode=1
         )
         assert (f_t == -1).any()
