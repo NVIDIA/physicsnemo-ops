@@ -90,7 +90,23 @@ def _flatten_batch(
 
 
 def _pad_to_3d(points: torch.Tensor, queries: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """Zero-pad 1D or 2D point clouds to 3D for the 3D backend and Triton kernels."""
+    """
+    Zero-pad 1D or 2D point clouds to 3D for the 3D backend and Triton kernels.
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        Contiguous ``(B, N, D)`` float32 with ``1 <= D <= 3``.
+    queries : torch.Tensor
+        Contiguous ``(B, Q, D)`` float32 with ``1 <= D <= 3``.
+
+    Returns
+    -------
+    points : torch.Tensor
+        Contiguous ``(B, N, 3)`` float32.
+    queries : torch.Tensor
+        Contiguous ``(B, Q, 3)`` float32.
+    """
     dim = points.shape[-1]
     if dim == 3:
         return points, queries
