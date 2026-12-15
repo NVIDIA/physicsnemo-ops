@@ -76,7 +76,26 @@ def _closest_point_on_triangle(
     cy,
     cz,
 ):
-    """Exact closest point on triangle (a, b, c) to p, plus feature code (0..6)."""
+    """
+    Compute the exact closest point on triangle ``(a, b, c)`` to ``p``.
+
+    Parameters
+    ----------
+    px, py, pz : tl.tensor
+        Query point coordinates.
+    ax, ay, az : tl.tensor
+        Triangle vertex 0 coordinates.
+    bx, by, bz : tl.tensor
+        Triangle vertex 1 coordinates.
+    cx, cy, cz : tl.tensor
+        Triangle vertex 2 coordinates.
+
+    Returns
+    -------
+    tuple
+        ``(d2, qx, qy, qz, feat)`` squared distance, closest point, and
+        feature code (``0..6``).
+    """
     abx, aby, abz = bx - ax, by - ay, bz - az
     acx, acy, acz = cx - ax, cy - ay, cz - az
     apx, apy, apz = px - ax, py - ay, pz - az

@@ -454,7 +454,30 @@ def _triton_query_supports(
     accuracy: float,
     threshold: float,
 ) -> bool:
-    """Report whether the Triton grid SDF kernel can serve this query."""
+    """
+    Report whether the Triton grid SDF kernel can serve this query.
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        ``[Q, 3]`` contiguous query points.
+    structure : SdfStructure
+        Mesh query structure.
+    max_dist : float
+        Miss radius (``inf`` = unbounded).
+    sign_mode : int
+        Sign mode code.
+    accuracy : float
+        Winding-number accuracy.
+    threshold : float
+        Winding-number inside threshold.
+
+    Returns
+    -------
+    bool
+        True on CUDA float32 when Triton is available and sign mode is not
+        winding number.
+    """
     from physicsnemo_ops.ops.sdf import SIGN_MODES
 
     return (
@@ -474,7 +497,29 @@ def _triton_query(
     accuracy: float,
     threshold: float,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Grid-accelerated Triton SDF query on CUDA (float32, pseudo-normal / unsigned)."""
+    """
+    Grid-accelerated Triton SDF query on CUDA (float32, pseudo-normal / unsigned).
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        ``[Q, 3]`` contiguous float32 CUDA query points.
+    structure : SdfStructure
+        Mesh query structure.
+    max_dist : float
+        Miss radius (``inf`` = unbounded).
+    sign_mode : int
+        Sign mode code.
+    accuracy : float
+        Winding-number accuracy (unused).
+    threshold : float
+        Winding-number inside threshold (unused).
+
+    Returns
+    -------
+    tuple of torch.Tensor
+        ``(sdf[Q], closest[Q, 3], face[Q] i64, feature[Q] i32)``.
+    """
     if points.shape[0] == 0:
         return _query_alloc(points)
     from ._triton import sdf as triton_sdf
