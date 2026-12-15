@@ -63,10 +63,18 @@ _NO_FACE = tl.constexpr(0x7FFFFFFF)
 
 @triton.jit
 def _closest_point_on_triangle(
-    px, py, pz,
-    ax, ay, az,
-    bx, by, bz,
-    cx, cy, cz,
+    px,
+    py,
+    pz,
+    ax,
+    ay,
+    az,
+    bx,
+    by,
+    bz,
+    cx,
+    cy,
+    cz,
 ):
     """Exact closest point on triangle (a, b, c) to p, plus feature code (0..6)."""
     abx, aby, abz = bx - ax, by - ay, bz - az
@@ -152,20 +160,20 @@ def _closest_point_on_triangle(
 
 @triton.jit
 def _sdf_grid_kernel(
-    queries_ptr,     # [Q, 3] float32
-    tri_a_ptr,       # [F, 3] float32 (sorted by cell)
-    tri_b_ptr,       # [F, 3] float32 (sorted by cell)
-    tri_c_ptr,       # [F, 3] float32 (sorted by cell)
-    tri_orig_ptr,    # [F] int32 original face index
+    queries_ptr,  # [Q, 3] float32
+    tri_a_ptr,  # [F, 3] float32 (sorted by cell)
+    tri_b_ptr,  # [F, 3] float32 (sorted by cell)
+    tri_c_ptr,  # [F, 3] float32 (sorted by cell)
+    tri_orig_ptr,  # [F] int32 original face index
     cell_start_ptr,  # [G^3 + 1] int32
-    origin_ptr,      # [3] float32
-    cell_size_ptr,   # [3] float32 (cx, cy, cz)
-    max_rad_ptr,     # [1] float32
-    out_dist_ptr,    # [Q] float32
-    out_closest_ptr, # [Q, 3] float32
-    out_face_ptr,    # [Q] int64
-    out_feat_ptr,    # [Q] int32
-    max_dist,        # float32
+    origin_ptr,  # [3] float32
+    cell_size_ptr,  # [3] float32 (cx, cy, cz)
+    max_rad_ptr,  # [1] float32
+    out_dist_ptr,  # [Q] float32
+    out_closest_ptr,  # [Q, 3] float32
+    out_face_ptr,  # [Q] int64
+    out_feat_ptr,  # [Q] int32
+    max_dist,  # float32
     G: tl.constexpr,
 ):
     """Find the exact closest triangle for query ``program_id(0)``."""
@@ -234,11 +242,7 @@ def _sdf_grid_kernel(
                                 better = (
                                     (d2 < best_d2)
                                     | ((d2 == best_d2) & (feat < best_feat))
-                                    | (
-                                        (d2 == best_d2)
-                                        & (feat == best_feat)
-                                        & (orig_f < best_face)
-                                    )
+                                    | ((d2 == best_d2) & (feat == best_feat) & (orig_f < best_face))
                                 )
                                 best_d2 = tl.where(better, d2, best_d2)
                                 best_qx = tl.where(better, qx, best_qx)
@@ -376,9 +380,7 @@ def query(
     # and sign only the Q winning hits.
     if sign_mode != _SIGN_PSEUDO_NORMAL:
         raise ValueError(f"Unsupported sign_mode for Triton SDF: {sign_mode}")
-    vertex_pn, edge_pn = _sdf_native._pseudo_normals(
-        faces_c, vertices.shape[0], a, b, c, normal
-    )
+    vertex_pn, edge_pn = _sdf_native._pseudo_normals(faces_c, vertices.shape[0], a, b, c, normal)
     hit = out_face >= 0
     safe_f = out_face.clamp_min(0)
     hit_faces_v = faces_c[safe_f].long()  # [Q, 3]
