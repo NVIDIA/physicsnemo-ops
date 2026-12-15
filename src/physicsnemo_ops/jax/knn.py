@@ -54,9 +54,14 @@ def _knn_ffi(points: jax.Array, queries: jax.Array, k: int) -> tuple[jax.Array, 
     batch_shape = points.shape[:-2]
     n, q = points.shape[-2], queries.shape[-2]
     n_batch = math.prod(batch_shape)
-    # The handler takes [B, N, 3]; fold any leading dims into one.
-    pts = points.reshape(n_batch, n, 3)
-    qry = queries.reshape(n_batch, q, 3)
+    dim = points.shape[-1]
+    # The handler takes [B, N, 3]; fold any leading dims into one and pad D < 3.
+    pts = points.reshape(n_batch, n, dim)
+    qry = queries.reshape(n_batch, q, dim)
+    if dim < 3:
+        pad = [(0, 0), (0, 0), (0, 3 - dim)]
+        pts = jnp.pad(pts, pad)
+        qry = jnp.pad(qry, pad)
     workspace_bytes = _C.knn_workspace_size(n, q, n_batch)
     (flat_shape, indices_dtype), (_, dists_dtype) = KNN.abstract_eval(tuple(qry.shape), k)
     (out_shape, _), _ = KNN.abstract_eval(tuple(queries.shape), k)
@@ -93,12 +98,12 @@ def _knn_native(points: jax.Array, queries: jax.Array, k: int) -> tuple[jax.Arra
     dists : jax.Array
         Float32 ``[*batch, Q, k]`` squared distances (``+inf`` padding).
     """
-    *batch, n, _ = points.shape
+    *batch, n, dim = points.shape
     q = queries.shape[-2]
     kk = min(k, n)
     clouds = math.prod(batch)  # reshape(-1, ...) cannot infer it when n or q is 0
-    pts = points.reshape(clouds, n, 3)
-    qry = queries.reshape(clouds, q, 3)
+    pts = points.reshape(clouds, n, dim)
+    qry = queries.reshape(clouds, q, dim)
 
     def one_cloud(cloud):
         """
@@ -131,7 +136,7 @@ def _knn_native(points: jax.Array, queries: jax.Array, k: int) -> tuple[jax.Arra
                 ``(indices [kk], dists [kk])``.
             """
             d = p - x
-            d2 = d[:, 0] * d[:, 0] + d[:, 1] * d[:, 1] + d[:, 2] * d[:, 2]
+            d2 = jnp.sum(d * d, axis=-1)
             d2 = jnp.where(jnp.isfinite(d2), d2, jnp.inf)  # a NaN / inf point is no neighbour
             neg_d2, idx = jax.lax.top_k(-d2, kk)  # ties resolve to lowest index
             return jnp.where(jnp.isinf(neg_d2), -1, idx), -neg_d2
@@ -205,8 +210,6 @@ def knn(
     bounded memory).
     """
     KNN.validate(spec(points), spec(queries), k)
-    if points.shape[-1] != 3:
-        raise ValueError("knn: JAX frontend currently supports D == 3 only")
-    if use_cuda_path(points, queries) and k <= backend_max_k():
+    if use_cuda_path(points, queries) and points.shape[-1] <= 3 and k <= backend_max_k():
         return _knn_ffi(points, queries, k)
     return _knn_native(points, queries, k)

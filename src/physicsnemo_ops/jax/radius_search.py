@@ -71,8 +71,6 @@ def _validate_and_normalize(
         If the definition rejects a shape or value.
     """
     RADIUS_SEARCH.validate(spec(points), spec(queries), radius, max_neighbors, sample)
-    if points.shape[-1] != 3:
-        raise ValueError("radius_search: JAX frontend currently supports D == 3 only")
     was_unbatched = points.ndim == 2
     if was_unbatched:
         points = jnp.expand_dims(points, 0)
@@ -222,7 +220,7 @@ def _radius_search_cpu(
             """
             x, query_index = query
             d = p - x
-            within = d[:, 0] * d[:, 0] + d[:, 1] * d[:, 1] + d[:, 2] * d[:, 2] <= radius_sq
+            within = jnp.sum(d * d, axis=-1) <= radius_sq
             hits = jnp.sum(within)
             # Unsaturated: the smallest hit ids (top_k of the negated ids, misses last).
             neg, _ = jax.lax.top_k(jnp.where(within, -point_ids, -num_points), take)
@@ -232,7 +230,13 @@ def _radius_search_cpu(
             u = jax.random.uniform(jax.random.fold_in(cloud_key, query_index), (num_points,))
             key = -jnp.log1p(-u)
             if sample_mode == _SAMPLE_VOLUME:
-                octant = (d[:, 0] >= 0) * 4 + (d[:, 1] >= 0) * 2 + (d[:, 2] >= 0)
+                dim = d.shape[-1]
+                if dim == 3:
+                    octant = (d[:, 0] >= 0) * 4 + (d[:, 1] >= 0) * 2 + (d[:, 2] >= 0)
+                else:
+                    octant = jnp.zeros(num_points, dtype=jnp.int32)
+                    for axis in range(min(dim, 3)):
+                        octant = octant * 2 + (d[:, axis] >= 0).astype(jnp.int32)
                 key = key * jnp.zeros(8).at[octant].add(within)[octant]
             _, picked = jax.lax.top_k(jnp.where(within, -key, -jnp.inf), take)
             ids = jnp.where(hits > max_neighbors, jnp.sort(picked), -neg)
@@ -306,7 +310,12 @@ def radius_search(
     points, queries, was_unbatched = _validate_and_normalize(
         points, queries, radius, max_neighbors, sample
     )
-    if use_cuda_path(points, queries):
+    if use_cuda_path(points, queries) and points.shape[-1] <= 3:
+        dim = points.shape[-1]
+        if dim < 3:
+            pad = [(0, 0), (0, 0), (0, 3 - dim)]
+            points = jnp.pad(points, pad)
+            queries = jnp.pad(queries, pad)
         indices, counts = _radius_search_ffi(
             points, queries, radius, max_neighbors, sample_mode_code(sample)
         )
