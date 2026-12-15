@@ -167,7 +167,8 @@ def _sum_by_group(values: torch.Tensor, group: torch.Tensor, num_groups: int) ->
         ``[num_groups, ...]`` sums (0 for empty groups).
     """
     order = torch.argsort(group, stable=True)
-    lengths = torch.bincount(group, minlength=num_groups)
+    lengths = torch.zeros(num_groups, dtype=torch.long, device=group.device)
+    lengths.scatter_add_(0, group, torch.ones_like(group))
     return torch.segment_reduce(values[order], "sum", lengths=lengths, unsafe=True, initial=0)
 
 
@@ -188,12 +189,25 @@ def _edges(faces: torch.Tensor, num_vertices: int) -> tuple[torch.Tensor, torch.
         ``[F, 3]`` int64 edge id of each face's edge ``k`` (between local
         vertices ``k`` and ``k + 1``).
     count : torch.Tensor
-        ``[E]`` number of face edges on each edge.
+        ``[3 * F]`` number of face edges on each edge id (zero for unused
+        trailing slots, avoiding ``torch.unique``'s CUDA host sync).
     """
     lo = torch.minimum(faces, faces.roll(-1, 1)).long()
     hi = torch.maximum(faces, faces.roll(-1, 1)).long()
-    _, edge, count = torch.unique(lo * num_vertices + hi, return_inverse=True, return_counts=True)
-    return edge, count
+    keys = (lo * num_vertices + hi).reshape(-1)
+    m = keys.numel()
+    if m == 0:
+        empty = keys.new_empty((0,), dtype=torch.long)
+        return empty.reshape(faces.shape), empty
+    sorted_keys, order = keys.sort()
+    is_new = torch.ones(m, dtype=torch.bool, device=keys.device)
+    is_new[1:] = sorted_keys[1:] != sorted_keys[:-1]
+    sorted_ids = is_new.cumsum(0) - 1
+    edge = torch.empty_like(sorted_ids)
+    edge.scatter_(0, order, sorted_ids)
+    count = torch.zeros(m, dtype=torch.long, device=keys.device)
+    count.scatter_add_(0, sorted_ids, torch.ones_like(sorted_ids))
+    return edge.reshape(faces.shape), count
 
 
 def build(vertices: torch.Tensor, faces: torch.Tensor) -> torch.Tensor:
@@ -486,7 +500,7 @@ def query(
         sgn = torch.where(_dot(pn, diff) >= 0, 1.0, -1.0).to(dtype)
     elif winding:
         sgn = torch.where(omega > 4.0 * math.pi * threshold, -1.0, 1.0).to(dtype)
-    nan = torch.tensor(math.nan, dtype=dtype, device=device)
+    nan = torch.full((), math.nan, dtype=dtype, device=device)
     return (
         torch.where(hit, sgn * dist, nan),
         torch.where(hit[:, None], point, nan),
