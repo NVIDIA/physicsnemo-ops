@@ -130,7 +130,7 @@ def test_radius_search_validation() -> None:
         radius_search(points.unsqueeze(0), queries, 1.0, 4)
     with pytest.raises(ValueError, match="batch sizes"):
         radius_search(points.expand(2, 4, 3), queries.expand(3, 2, 3), 1.0, 4)
-    with pytest.raises(ValueError, match=r"\(N, 3\)"):
+    with pytest.raises(ValueError, match="coordinate dim"):
         radius_search(points[:, :2], queries, 1.0, 4)
     with pytest.raises(TypeError, match="must match"):
         radius_search(points, queries.double(), 1.0, 4)
@@ -227,3 +227,27 @@ def test_nan_coordinates_never_match():
     for dev in ("cpu", "cuda"):
         _, cnt = radius_search(pts.to(dev), qs.to(dev), radius=0.5, max_neighbors=4)
         assert cnt.tolist() == [1, 0]  # real query finds real point only
+
+
+@pytest.mark.parametrize("dim", [1, 2, 4, 8])
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
+def test_radius_search_nd_matches_cdist(dim, device):
+    """D < 3 zero-pads to 3D (hitting Triton/backend); D > 3 routes to native cdist."""
+    gen = torch.Generator().manual_seed(100 + dim)
+    pts = torch.randn(128, dim, generator=gen, dtype=torch.float32).to(device)
+    qs = torch.randn(32, dim, generator=gen, dtype=torch.float32).to(device)
+    radius = 0.8 * (dim**0.5)
+    k = 128
+
+    idx, cnt = radius_search(pts, qs, radius=radius, max_neighbors=k)
+    d2 = torch.cdist(qs, pts, p=2.0, compute_mode="donot_use_mm_for_euclid_dist").square()
+    ref_hits = d2 <= (radius * radius)
+    assert torch.equal(cnt, ref_hits.sum(dim=1).to(torch.int32))
+    for qi in range(qs.shape[0]):
+        n = int(cnt[qi])
+        assert set(idx[qi, :n].tolist()) == set(ref_hits[qi].nonzero(as_tuple=True)[0].tolist())
+
+
+def test_radius_search_mismatched_dims_rejected():
+    with pytest.raises(ValueError, match="coordinate dim"):
+        radius_search(torch.randn(10, 2), torch.randn(5, 3), radius=0.5, max_neighbors=4)

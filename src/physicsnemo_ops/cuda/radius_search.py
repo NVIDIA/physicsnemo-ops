@@ -76,6 +76,8 @@ def radius_search(
     point_view = as_device_view(points, launch_stream)
     query_view = as_device_view(queries, launch_stream)
     RADIUS_SEARCH.validate(point_view, query_view, radius, max_neighbors, sample)
+    if point_view.shape[-1] != 3:
+        raise ValueError("radius_search: CUDA frontend currently supports D == 3 only")
     if not _backend.enabled():
         from physicsnemo_ops.torch import radius_search as torch_radius
 

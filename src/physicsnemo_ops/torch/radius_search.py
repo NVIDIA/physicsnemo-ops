@@ -78,8 +78,22 @@ def _validate_and_normalize(
 radius_search_impls = Dispatch("radius_search")
 
 
+def _pad_to_3d(points: torch.Tensor, queries: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Zero-pad 1D or 2D point clouds to 3D for the 3D backend and Triton kernels."""
+    dim = points.shape[-1]
+    if dim == 3:
+        return points, queries
+    pad = (0, 3 - dim)
+    return (
+        torch.nn.functional.pad(points, pad).contiguous(),
+        torch.nn.functional.pad(queries, pad).contiguous(),
+    )
+
+
 @radius_search_impls.register(
-    "backend", priority=30, supports=lambda points, *_: _backend.enabled()
+    "backend",
+    priority=30,
+    supports=lambda points, *_: _backend.enabled() and points.shape[-1] <= 3,
 )
 def _backend_impl(
     points: torch.Tensor,
@@ -94,9 +108,9 @@ def _backend_impl(
     Parameters
     ----------
     points : torch.Tensor
-        Contiguous ``(B, N, 3)`` float32.
+        Contiguous ``(B, N, D)`` float32 with ``D <= 3``.
     queries : torch.Tensor
-        Contiguous ``(B, Q, 3)`` float32, same device.
+        Contiguous ``(B, Q, D)`` float32, same device, with ``D <= 3``.
     radius : float
         Positive finite search radius.
     max_neighbors : int
@@ -111,6 +125,7 @@ def _backend_impl(
     counts : torch.Tensor
         ``(B, Q)`` int32 valid-prefix lengths.
     """
+    points, queries = _pad_to_3d(points, queries)
     batch_size, num_points, _ = points.shape
     num_queries = queries.shape[1]
     indices = torch.empty(
@@ -162,7 +177,7 @@ def _triton_supports(points: torch.Tensor, *_args: object) -> bool:
     bool
         On CUDA, with Triton available.
     """
-    return points.is_cuda and _triton.available()
+    return points.is_cuda and points.shape[-1] <= 3 and _triton.available()
 
 
 @radius_search_impls.register("triton", priority=20, supports=_triton_supports, devices=("cuda",))
@@ -179,9 +194,9 @@ def _triton_impl(
     Parameters
     ----------
     points : torch.Tensor
-        Contiguous ``(B, N, 3)`` float32 on CUDA.
+        Contiguous ``(B, N, D)`` float32 on CUDA with ``D <= 3``.
     queries : torch.Tensor
-        Contiguous ``(B, Q, 3)`` float32 on CUDA.
+        Contiguous ``(B, Q, D)`` float32 on CUDA with ``D <= 3``.
     radius : float
         Positive finite radius.
     max_neighbors : int
@@ -198,6 +213,7 @@ def _triton_impl(
     """
     from ._triton import radius_search as triton_radius
 
+    points, queries = _pad_to_3d(points, queries)
     return triton_radius.radius_search(points, queries, radius, max_neighbors, sample_mode)
 
 

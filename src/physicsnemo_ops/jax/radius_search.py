@@ -71,6 +71,8 @@ def _validate_and_normalize(
         If the definition rejects a shape or value.
     """
     RADIUS_SEARCH.validate(spec(points), spec(queries), radius, max_neighbors, sample)
+    if points.shape[-1] != 3:
+        raise ValueError("radius_search: JAX frontend currently supports D == 3 only")
     was_unbatched = points.ndim == 2
     if was_unbatched:
         points = jnp.expand_dims(points, 0)

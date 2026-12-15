@@ -72,11 +72,18 @@ def search_rows(
         ``(q,)`` int32, ``min(hits, K)``.
     """
     n, k, device = points.shape[0], max_neighbors, points.device
+    dim = points.shape[1]
     r = torch.tensor(radius, dtype=torch.float32, device=device)
-    dx = points[None, :, 0] - queries[:, None, 0]
-    dy = points[None, :, 1] - queries[:, None, 1]
-    dz = points[None, :, 2] - queries[:, None, 2]
-    hit = dx * dx + dy * dy + dz * dz <= r * r  # NaN never hits
+    if dim == 3:
+        dx = points[None, :, 0] - queries[:, None, 0]
+        dy = points[None, :, 1] - queries[:, None, 1]
+        dz = points[None, :, 2] - queries[:, None, 2]
+        hit = dx * dx + dy * dy + dz * dz <= r * r  # NaN never hits
+    else:
+        d2 = torch.cdist(
+            queries, points, p=2.0, compute_mode="donot_use_mm_for_euclid_dist"
+        ).square()
+        hit = d2 <= r * r  # NaN never hits
     count = hit.sum(1)
     # Sort key per (query, point): index order when unsaturated, else a
     # random key (smallest K win). Volume mode weights each hit by the hit
@@ -87,7 +94,13 @@ def search_rows(
         u = torch.rand(hit.shape, generator=generator, device=device, dtype=torch.float64)
         rand_key = -torch.log1p(-u)
         if sample_mode == _SAMPLE_VOLUME:
-            octant = (dx >= 0).long() * 4 + (dy >= 0).long() * 2 + (dz >= 0).long()
+            if dim == 3:
+                octant = (dx >= 0).long() * 4 + (dy >= 0).long() * 2 + (dz >= 0).long()
+            else:
+                octant = torch.zeros(hit.shape, dtype=torch.long, device=device)
+                for axis in range(min(dim, 3)):
+                    diff_a = points[None, :, axis] - queries[:, None, axis]
+                    octant = octant * 2 + (diff_a >= 0).long()
             per_octant = torch.zeros(hit.shape[0], 8, device=device, dtype=torch.float64)
             per_octant.scatter_add_(1, octant, hit.double())
             rand_key = rand_key * per_octant.gather(1, octant)

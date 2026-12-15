@@ -99,11 +99,11 @@ def normalize_shape(shape: tuple[int, ...]) -> tuple[int, int, bool]:
     ValueError
         If the shape is not rank two or three with a trailing extent of 3.
     """
-    if len(shape) == 2 and shape[1] == 3:
+    if len(shape) == 2 and shape[1] >= 1:
         return 1, shape[0], True
-    if len(shape) == 3 and shape[2] == 3:
+    if len(shape) == 3 and shape[2] >= 1:
         return shape[0], shape[1], False
-    raise ValueError(f"radius_search: expected shape (N, 3) or (B, N, 3), got {shape}")
+    raise ValueError(f"radius_search: expected shape (N, D) or (B, N, D) with D >= 1, got {shape}")
 
 
 def _abstract_eval(
@@ -166,6 +166,11 @@ def _validate(
         raise ValueError("radius_search: points and queries must both be rank 2 or both be rank 3")
     if points_batch != queries_batch:
         raise ValueError("radius_search: points and queries batch sizes must match")
+    if points.shape[-1] != queries.shape[-1]:
+        raise ValueError(
+            f"radius_search: points and queries must share the coordinate dim, got "
+            f"{points.shape[-1]} and {queries.shape[-1]}"
+        )
     if points.dtype not in RADIUS_SEARCH.data_dtypes:
         raise TypeError(f"radius_search: points must be float32, got {dtype_name(points.dtype)}")
     if queries.dtype != points.dtype:
