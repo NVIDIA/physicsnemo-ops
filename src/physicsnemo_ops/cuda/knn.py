@@ -61,6 +61,8 @@ def knn(points: Any, queries: Any, k: int, *, stream: int | None = None) -> tupl
     pts = as_device_view(points, launch_stream)
     qry = as_device_view(queries, launch_stream)
     KNN.validate(pts, qry, k)
+    if pts.shape[-1] != 3:
+        raise ValueError("knn: CUDA frontend currently supports D == 3 only")
     if not _backend.enabled() or k > backend_max_k():
         from physicsnemo_ops.torch import knn as torch_knn
 

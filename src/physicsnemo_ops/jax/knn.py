@@ -205,6 +205,8 @@ def knn(
     bounded memory).
     """
     KNN.validate(spec(points), spec(queries), k)
+    if points.shape[-1] != 3:
+        raise ValueError("knn: JAX frontend currently supports D == 3 only")
     if use_cuda_path(points, queries) and k <= backend_max_k():
         return _knn_ffi(points, queries, k)
     return _knn_native(points, queries, k)

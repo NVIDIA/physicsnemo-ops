@@ -81,11 +81,24 @@ def _flatten_batch(
         The original leading dims (empty for unbatched inputs).
     """
     batch_shape = tuple(points.shape[:-2])
-    # Explicit batch size: reshape(-1, 0, 3) is ambiguous for N == 0.
+    # Explicit batch size: reshape(-1, 0, D) is ambiguous for N == 0.
     batch = math.prod(batch_shape)
-    pts = points.reshape(batch, points.shape[-2], 3).contiguous()
-    qry = queries.reshape(batch, queries.shape[-2], 3).contiguous()
+    dim = points.shape[-1]
+    pts = points.reshape(batch, points.shape[-2], dim).contiguous()
+    qry = queries.reshape(batch, queries.shape[-2], dim).contiguous()
     return pts, qry, batch_shape
+
+
+def _pad_to_3d(points: torch.Tensor, queries: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Zero-pad 1D or 2D point clouds to 3D for the 3D backend and Triton kernels."""
+    dim = points.shape[-1]
+    if dim == 3:
+        return points, queries
+    pad = (0, 3 - dim)
+    return (
+        torch.nn.functional.pad(points, pad).contiguous(),
+        torch.nn.functional.pad(queries, pad).contiguous(),
+    )
 
 
 def _squared_distances(queries: torch.Tensor, points: torch.Tensor) -> torch.Tensor:
@@ -105,10 +118,15 @@ def _squared_distances(queries: torch.Tensor, points: torch.Tensor) -> torch.Ten
         ``(B, q, n)`` float32, summed as ``dx*dx + dy*dy + dz*dz``; ``+inf``
         where either coordinate set is not finite.
     """
-    dx = points[:, None, :, 0] - queries[:, :, None, 0]
-    dy = points[:, None, :, 1] - queries[:, :, None, 1]
-    dz = points[:, None, :, 2] - queries[:, :, None, 2]
-    d2 = dx * dx + dy * dy + dz * dz
+    if points.shape[-1] == 3:
+        dx = points[:, None, :, 0] - queries[:, :, None, 0]
+        dy = points[:, None, :, 1] - queries[:, :, None, 1]
+        dz = points[:, None, :, 2] - queries[:, :, None, 2]
+        d2 = dx * dx + dy * dy + dz * dz
+    else:
+        d2 = torch.cdist(
+            queries, points, p=2.0, compute_mode="donot_use_mm_for_euclid_dist"
+        ).square()
     # NaN / inf never match: give them a distance nothing finite exceeds.
     return torch.where(torch.isfinite(d2), d2, torch.inf)
 
@@ -148,7 +166,9 @@ knn_impls = Dispatch("knn")
 
 
 @knn_impls.register(
-    "backend", priority=30, supports=lambda p, q, k: _backend.enabled() and k <= backend_max_k()
+    "backend",
+    priority=30,
+    supports=lambda p, q, k: _backend.enabled() and p.shape[-1] <= 3 and k <= backend_max_k(),
 )
 def _backend_impl(
     points: torch.Tensor, queries: torch.Tensor, k: int
@@ -159,9 +179,9 @@ def _backend_impl(
     Parameters
     ----------
     points : torch.Tensor
-        Contiguous ``(B, N, 3)`` float32.
+        Contiguous ``(B, N, D)`` float32 with ``D <= 3``.
     queries : torch.Tensor
-        Contiguous ``(B, Q, 3)`` float32.
+        Contiguous ``(B, Q, D)`` float32 with ``D <= 3``.
     k : int
         Neighbor count.
 
@@ -172,6 +192,7 @@ def _backend_impl(
     dists : torch.Tensor
         ``(B, Q, k)`` float32 squared distances.
     """
+    points, queries = _pad_to_3d(points, queries)
     b, n, q = points.shape[0], points.shape[1], queries.shape[1]
     indices = torch.empty(b, q, k, dtype=torch.int32, device=points.device)
     dists = torch.empty(b, q, k, dtype=torch.float32, device=points.device)
@@ -203,18 +224,18 @@ def _triton_supports(points: torch.Tensor, queries: torch.Tensor, k: int) -> boo
     Parameters
     ----------
     points : torch.Tensor
-        ``(B, N, 3)`` float32.
+        ``(B, N, D)`` float32.
     queries : torch.Tensor
-        ``(B, Q, 3)`` float32.
+        ``(B, Q, D)`` float32.
     k : int
         Neighbour count.
 
     Returns
     -------
     bool
-        On CUDA, with Triton available.
+        On CUDA, with ``D <= 3`` and Triton available.
     """
-    return points.is_cuda and _triton.available()
+    return points.is_cuda and points.shape[-1] <= 3 and _triton.available()
 
 
 @knn_impls.register("triton", priority=20, supports=_triton_supports, devices=("cuda",))
@@ -231,9 +252,9 @@ def _triton_impl(
     Parameters
     ----------
     points : torch.Tensor
-        Contiguous ``(B, N, 3)`` float32 on CUDA.
+        Contiguous ``(B, N, D)`` float32 on CUDA with ``D <= 3``.
     queries : torch.Tensor
-        Contiguous ``(B, Q, 3)`` float32 on CUDA.
+        Contiguous ``(B, Q, D)`` float32 on CUDA with ``D <= 3``.
     k : int
         Neighbour count.
 
@@ -246,6 +267,7 @@ def _triton_impl(
     """
     from ._triton import knn as triton_knn
 
+    points, queries = _pad_to_3d(points, queries)
     b, q = points.shape[0], queries.shape[1]
     if points.shape[1] <= _BRUTE_FORCE_POINTS:
         small: tuple[torch.Tensor, torch.Tensor] = _native_impl(points, queries, k)
