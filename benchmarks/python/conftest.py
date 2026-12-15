@@ -130,7 +130,7 @@ def _is_peer_smoke(item: pytest.Item) -> bool:
 
 
 # Benchmark modules whose `pno` cases also run without the backend.
-_NATIVE_OPS = ("knn", "radius_search", "scatter")
+_NATIVE_OPS = ("farthest_point_sampling", "knn", "radius_search", "scatter")
 
 
 def _needs_backend(item: pytest.Item) -> bool:

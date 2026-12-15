@@ -85,6 +85,37 @@ def knn(points: Any, queries: Any, k: int) -> tuple[np.ndarray, np.ndarray]:
     return idx.reshape(shape).numpy(), dist.reshape(shape).numpy()
 
 
+def farthest_point_sampling(points: Any, num_samples: int, start: Any | None = None) -> np.ndarray:
+    """
+    Greedy farthest-point sampling, one cloud and one sample at a time.
+
+    Starts at ``start`` (point 0 when None); each next sample is the point
+    farthest (float32 squared distance, summed in axis order) from the samples
+    so far, lowest index on a tie. Leading batch dims hold independent clouds.
+    """
+    p = _host(points).float()
+    batch = p.shape[:-2]
+    n_clouds = math.prod(batch)
+    p = p.reshape(n_clouds, *p.shape[-2:])
+    st = (
+        torch.zeros(n_clouds, dtype=torch.int32)
+        if start is None
+        else _host(start).int().reshape(n_clouds)
+    )
+    out = torch.zeros((n_clouds, num_samples), dtype=torch.int32)
+    for b in range(n_clouds):
+        out[b, 0] = st[b]
+        nearest = torch.full((p.shape[1],), torch.inf)
+        for s in range(1, num_samples):
+            diff = p[b] - p[b, out[b, s - 1]]
+            d2 = torch.zeros(p.shape[1])
+            for axis in range(p.shape[2]):
+                d2 = d2 + diff[:, axis] * diff[:, axis]
+            nearest = torch.minimum(nearest, d2)
+            out[b, s] = torch.nonzero(nearest == nearest.max())[0, 0]
+    return out.reshape(*batch, num_samples).numpy()
+
+
 def radius_hits(points: Any, queries: Any, radius: float) -> list[list[set[int]]]:
     """
     The set of point indices within ``radius`` of each query (float64, inclusive).

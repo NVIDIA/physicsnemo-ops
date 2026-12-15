@@ -271,6 +271,82 @@ KNN = OpSpec(
     vmap_cases=_knn_vmap_cases,
 )
 
+# ------------------------------------------------- farthest_point_sampling
+
+
+def _fps_prep(points, num_samples, start=None):
+    from physicsnemo_ops.torch.farthest_point_sampling import _flatten_batch, _validate
+
+    _validate(points, num_samples, start)
+    pts, st = _flatten_batch(points, start)
+    return pts, num_samples, st
+
+
+def _fps_cases(device: str) -> list[Case]:
+    g = _gen(11)
+    pts = torch.rand(600, 3, generator=g)
+    pts[300:] = pts[:300]  # exact duplicate points: ties
+    cases = [
+        Case("k64", (pts, 64)),
+        Case("k1", (pts, 1)),
+        Case("all-points", (pts[:400].contiguous(), 400)),
+        Case("batched-2d", (torch.rand(2, 3, 200, 2, generator=g), 50)),
+        Case(
+            "batched-start",
+            (
+                torch.rand(2, 3, 200, 3, generator=g),
+                40,
+                torch.randint(0, 200, (2, 3), dtype=torch.int32, generator=g),
+            ),
+        ),
+        Case(
+            "large-3d",
+            (torch.rand(9000, 3, generator=g), 48, torch.tensor(1234, dtype=torch.int64)),
+        ),  # the grid kernel's size, with an explicit start
+        Case("empty-batch", (torch.rand(0, 20, 3, generator=g), 5)),
+    ]
+    return [
+        Case(c.id, tuple(a.to(device) if isinstance(a, torch.Tensor) else a for a in c.args))
+        for c in cases
+    ]
+
+
+def _fps_reference(points, num_samples, start=None):
+    from support import oracles
+
+    return oracles.farthest_point_sampling(points, num_samples, start)
+
+
+def _fps_check(out, ref, case):
+    assert out.dtype == torch.int32
+    np.testing.assert_array_equal(out.cpu().numpy(), ref)
+
+
+def _fps_vmap_cases(device):
+    g = _gen(12)
+    pts = torch.rand(3, 300, 3, generator=g).to(device)
+    st = torch.tensor([5, 100, 299], dtype=torch.int32, device=device)
+    return [
+        ((0, None), (pts, 20)),
+        ((1, None), (pts.transpose(0, 1).contiguous(), 20)),
+        ((0, None, 0), (pts, 20, st)),
+        ((0, None, None), (pts, 20, st[0])),
+    ]
+
+
+FARTHEST_POINT_SAMPLING = OpSpec(
+    name="farthest_point_sampling",
+    module="farthest_point_sampling",
+    public="farthest_point_sampling",
+    custom_op="_farthest_point_sampling_op",
+    impls="farthest_point_sampling_impls",
+    prep=_fps_prep,
+    cases=_fps_cases,
+    reference=_fps_reference,
+    check=_fps_check,
+    vmap_cases=_fps_vmap_cases,
+)
+
 # ----------------------------------------------------------- radius_search
 
 
@@ -1281,6 +1357,7 @@ EPILOGUE = OpSpec(
 SPECS = [
     SEGMENT_SUM,
     KNN,
+    FARTHEST_POINT_SAMPLING,
     RADIUS_SEARCH,
     SEGMENT_MIN,
     SEGMENT_MAX,

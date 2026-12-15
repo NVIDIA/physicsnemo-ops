@@ -17,7 +17,7 @@
 # which needs the dependency environment).
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.1
+    rev: v0.17.7
     hooks:
       - id: ruff-check
         args: [--fix]
@@ -45,21 +45,21 @@ repos:
         additional_dependencies: ["interrogate==1.7.0"]
 
   - repo: https://github.com/numpy/numpydoc
-    rev: v1.9.0
+    rev: v1.11.0
     hooks:
       - id: numpydoc-validation
         files: ^src/
         exclude: \.pyi$|_version\.py$
 
   - repo: https://github.com/igorshubovych/markdownlint-cli
-    rev: v0.35.0
+    rev: v0.50.1
     hooks:
       - id: markdownlint
 
   # Workflow/action syntax + expression checking; reads .github/actionlint.yaml
   # for the self-hosted runner labels.
   - repo: https://github.com/Mateusz-Grzelinski/actionlint-py
-    rev: v1.7.12.24
+    rev: v1.7.12.25
     hooks:
       - id: actionlint
 
