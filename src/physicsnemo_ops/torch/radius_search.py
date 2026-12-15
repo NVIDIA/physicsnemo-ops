@@ -28,8 +28,8 @@ from physicsnemo_ops.ops.radius_search import RADIUS_SEARCH, sample_mode_code
 
 from . import _radius_search_native as _native
 from . import _triton
-from ._spec import spec
-from .knn import _pad_to_3d, torch_dtype
+from ._spec import spec, torch_dtype
+from .knn import _pad_to_3d
 
 
 def _validate_and_normalize(
