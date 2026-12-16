@@ -859,8 +859,20 @@ def _sdf_op_args(vertices, faces, points, max_dist=float("inf"), sign="pseudo_no
 
 
 def _sdf_prep(vertices, faces, points, max_dist=float("inf"), sign="pseudo_normal"):
-    from physicsnemo_ops.torch.sdf import SdfStructure
+    from physicsnemo_ops.ops.sdf import DEFAULT_ACCURACY, DEFAULT_THRESHOLD, sign_mode_code
+    from physicsnemo_ops.torch.sdf import SdfStructure, sdf_build_impls
 
+    if not sdf_build_impls.candidates(vertices, faces):
+        pts = points.reshape(-1, 3).contiguous()
+        flags = torch.zeros(1, dtype=torch.int32, device=vertices.device)
+        return (
+            pts,
+            SdfStructure(vertices, faces, flags, ()),
+            float(max_dist),
+            sign_mode_code(sign),
+            DEFAULT_ACCURACY,
+            DEFAULT_THRESHOLD,
+        )
     pts, v, f, flags, data, *scalars = _sdf_op_args(vertices, faces, points, max_dist, sign)
     return (pts, SdfStructure(v, f, flags, tuple(data)), *scalars)
 

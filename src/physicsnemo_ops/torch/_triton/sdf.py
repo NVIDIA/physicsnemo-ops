@@ -122,7 +122,7 @@ def _closest_point_on_triangle(
     # Edge AB (region AB)
     vc = d1 * d4 - d3 * d2
     is_ab = (~done) & (vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0)
-    v_ab = d1 / tl.where(d1 - d3 != 0.0, d1 - d3, 1.0)
+    v_ab = tl.div_rn(d1, tl.where(d1 - d3 != 0.0, d1 - d3, 1.0))
     qx = tl.where(is_ab, ax + v_ab * abx, qx)
     qy = tl.where(is_ab, ay + v_ab * aby, qy)
     qz = tl.where(is_ab, az + v_ab * abz, qz)
@@ -143,7 +143,7 @@ def _closest_point_on_triangle(
     # Edge AC (region AC -> FEATURE_EDGE2: between v2 and v0)
     vb = d5 * d2 - d1 * d6
     is_ac = (~done) & (vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0)
-    w_ac = d2 / tl.where(d2 - d6 != 0.0, d2 - d6, 1.0)
+    w_ac = tl.div_rn(d2, tl.where(d2 - d6 != 0.0, d2 - d6, 1.0))
     qx = tl.where(is_ac, ax + w_ac * acx, qx)
     qy = tl.where(is_ac, ay + w_ac * acy, qy)
     qz = tl.where(is_ac, az + w_ac * acz, qz)
@@ -154,7 +154,7 @@ def _closest_point_on_triangle(
     va = d3 * d6 - d5 * d4
     is_bc = (~done) & (va <= 0.0) & ((d4 - d3) >= 0.0) & ((d5 - d6) >= 0.0)
     denom_bc = (d4 - d3) + (d5 - d6)
-    w_bc = (d4 - d3) / tl.where(denom_bc != 0.0, denom_bc, 1.0)
+    w_bc = tl.div_rn(d4 - d3, tl.where(denom_bc != 0.0, denom_bc, 1.0))
     qx = tl.where(is_bc, bx + w_bc * (cx - bx), qx)
     qy = tl.where(is_bc, by + w_bc * (cy - by), qy)
     qz = tl.where(is_bc, bz + w_bc * (cz - bz), qz)
@@ -164,9 +164,9 @@ def _closest_point_on_triangle(
     # Face interior
     is_face = ~done
     denom_f = va + vb + vc
-    inv_f = 1.0 / tl.where(denom_f != 0.0, denom_f, 1.0)
-    vf = vb * inv_f
-    wf = vc * inv_f
+    safe_denom = tl.where(denom_f != 0.0, denom_f, 1.0)
+    vf = tl.div_rn(vb, safe_denom)
+    wf = tl.div_rn(vc, safe_denom)
     qx = tl.where(is_face, ax + vf * abx + wf * acx, qx)
     qy = tl.where(is_face, ay + vf * aby + wf * acy, qy)
     qz = tl.where(is_face, az + vf * abz + wf * acz, qz)
@@ -437,6 +437,7 @@ def query(
         out_feat,
         float(max_dist),
         G=g,
+        enable_fp_fusion=False,
     )
 
     if sign_mode == _SIGN_NONE:
