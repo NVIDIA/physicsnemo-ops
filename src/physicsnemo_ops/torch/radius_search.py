@@ -425,6 +425,122 @@ def _validate_and_normalize_csr(
 radius_search_csr_impls = Dispatch("radius_search_csr")
 
 
+def _backend_csr_supports(points: torch.Tensor, queries: torch.Tensor, radius: float) -> bool:
+    """
+    Report whether the compiled backend exports ``radius_search_csr``.
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        ``(B, N, 3)`` float32.
+    queries : torch.Tensor
+        ``(B, Q, 3)`` float32.
+    radius : float
+        Search radius.
+
+    Returns
+    -------
+    bool
+        True when the backend is enabled and exports ``radius_search_csr_count``.
+    """
+    del points, queries, radius
+    if not _backend.enabled():
+        return False
+    mod = _backend._load()
+    return mod is not None and hasattr(mod, "radius_search_csr_count")
+
+
+@radius_search_csr_impls.register("backend", priority=30, supports=_backend_csr_supports)
+def _backend_csr_impl(
+    points: torch.Tensor, queries: torch.Tensor, radius: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Run unbounded CSR radius search on the compiled backend (CUDA or CPU).
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        Contiguous ``(B, N, 3)`` float32.
+    queries : torch.Tensor
+        Contiguous ``(B, Q, 3)`` float32.
+    radius : float
+        Positive finite search radius.
+
+    Returns
+    -------
+    indices : torch.Tensor
+        ``(E,)`` int32 flat point indices.
+    offsets : torch.Tensor
+        ``(B * Q + 1,)`` int32 CSR offsets.
+    """
+    batch, num_points, num_queries = points.shape[0], points.shape[1], queries.shape[1]
+    device = points.device
+    offsets = torch.empty(batch * num_queries + 1, dtype=torch.int32, device=device)
+    if not points.is_cuda:
+        _C.radius_search_csr_count_cpu(
+            offsets.data_ptr(),
+            points.data_ptr(),
+            queries.data_ptr(),
+            batch,
+            num_points,
+            num_queries,
+            radius,
+        )
+        num_edges = int(offsets[-1].item())
+        indices = torch.empty(num_edges, dtype=torch.int32, device=device)
+        if num_edges > 0:
+            _C.radius_search_csr_fill_cpu(
+                indices.data_ptr(),
+                offsets.data_ptr(),
+                points.data_ptr(),
+                queries.data_ptr(),
+                batch,
+                num_points,
+                num_queries,
+                num_edges,
+                radius,
+            )
+        return indices, offsets
+
+    device_index = device.index
+    stream = torch.cuda.current_stream(device).cuda_stream
+    ws_bytes = _C.radius_search_csr_workspace_size(batch, num_points, num_queries, device_index)
+    workspace = torch.empty(ws_bytes, dtype=torch.uint8, device=device)
+    ws_ptr = workspace.data_ptr() if ws_bytes else 0
+    _C.radius_search_csr_count(
+        offsets.data_ptr(),
+        points.data_ptr(),
+        queries.data_ptr(),
+        batch,
+        num_points,
+        num_queries,
+        radius,
+        ws_ptr,
+        ws_bytes,
+        stream,
+        device_index,
+    )
+    num_edges = int(offsets[-1].item())
+    indices = torch.empty(num_edges, dtype=torch.int32, device=device)
+    if num_edges > 0:
+        _C.radius_search_csr_fill(
+            indices.data_ptr(),
+            offsets.data_ptr(),
+            points.data_ptr(),
+            queries.data_ptr(),
+            batch,
+            num_points,
+            num_queries,
+            num_edges,
+            radius,
+            ws_ptr,
+            ws_bytes,
+            stream,
+            device_index,
+        )
+    return indices, offsets
+
+
 def _triton_csr_supports(points: torch.Tensor, queries: torch.Tensor, radius: float) -> bool:
     """
     Report whether the Triton CSR kernel serves a call.

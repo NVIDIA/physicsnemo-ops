@@ -480,6 +480,16 @@ def _radius_csr_check(out, ref, case):
     assert_csr_matches_reference(points, queries, indices, offsets, radius)
 
 
+def _radius_csr_opcheck_cases(device: str) -> list[Case]:
+    # Well-separated points so each query hits at most one point and neighbor
+    # order is unique (opcheck requires bitwise-identical eager vs traced output).
+    pts = torch.arange(20, dtype=torch.float32, device=device)[:, None] * torch.tensor(
+        [1.0, 0.0, 0.0], device=device
+    )
+    qry = pts[::2] + torch.tensor([0.1, 0.0, 0.0], device=device)
+    return [Case("unique-hits", (pts, qry, 0.25))]
+
+
 RADIUS_SEARCH_CSR = OpSpec(
     name="radius_search_csr",
     module="radius_search",
@@ -488,6 +498,7 @@ RADIUS_SEARCH_CSR = OpSpec(
     impls="radius_search_csr_impls",
     prep=_radius_csr_prep,
     cases=_radius_csr_cases,
+    opcheck_cases=_radius_csr_opcheck_cases,
     reference=_radius_csr_reference,
     check=_radius_csr_check,
 )
