@@ -84,8 +84,15 @@ def _validate(points: ArraySpec, queries: ArraySpec, k: int) -> None:
     ValueError
         If shapes, devices, contiguity, or ``k``'s range are invalid.
     """
-    if points.ndim < 2 or points.shape[-1] != 3 or queries.ndim < 2 or queries.shape[-1] != 3:
-        raise ValueError("knn: expected points [*batch, N, 3] and queries [*batch, Q, 3]")
+    if (
+        points.ndim < 2
+        or queries.ndim < 2
+        or points.shape[-1] < 1
+        or points.shape[-1] != queries.shape[-1]
+    ):
+        raise ValueError(
+            "knn: expected points [*batch, N, D] and queries [*batch, Q, D] with D >= 1"
+        )
     if tuple(points.shape[:-2]) != tuple(queries.shape[:-2]):
         raise ValueError(
             f"knn: points and queries must share the batch shape, got {tuple(points.shape[:-2])} "

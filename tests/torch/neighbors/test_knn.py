@@ -135,7 +135,7 @@ class TestKnnTorch:
             knn(pts, pts, 0)
         with pytest.raises(TypeError, match="float32"):
             knn(pts.double(), pts, 4)
-        with pytest.raises(ValueError, match="N, 3"):
+        with pytest.raises(ValueError, match="N, D"):
             knn(torch.rand(10, 2, device="cuda"), pts, 4)
         with pytest.raises(ValueError, match="batch shape"):
             knn(torch.rand(2, 10, 3, device="cuda"), torch.rand(3, 10, 3, device="cuda"), 4)
@@ -255,7 +255,7 @@ class TestKnnCpuOnly:
             knn(pts, pts, 0)
         with pytest.raises(TypeError, match="float32"):
             knn(pts.double(), pts, 4)
-        with pytest.raises(ValueError, match="N, 3"):
+        with pytest.raises(ValueError, match="N, D"):
             knn(torch.rand(10, 2), pts, 4)
         with pytest.raises(ValueError, match="batch shape"):
             knn(torch.rand(2, 10, 3), torch.rand(3, 10, 3), 4)
@@ -292,3 +292,40 @@ class TestKnnCpuOnly:
         idx, d2 = knn(torch.from_numpy(few), torch.from_numpy(qry_np), 8)
         assert (idx.numpy()[:, 3:] == -1).all() and np.isinf(d2.numpy()[:, 3:]).all()
         assert set(idx.numpy()[:, :3].ravel().tolist()) <= {0, 1, 2}
+
+
+@pytest.mark.torch
+class TestKnnDimensions:
+    """D < 3 zero-pads to 3D (hitting Triton/backend); D > 3 routes to native cdist."""
+
+    @pytest.mark.parametrize("dim", [1, 2, 4, 8])
+    @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
+    def test_nd_matches_cdist(self, dim, device):
+        import torch
+        from physicsnemo_ops.torch import knn
+
+        gen = torch.Generator().manual_seed(dim)
+        # Use N > 2048 on CUDA for D < 3 so the Triton grid path is exercised too.
+        n = 2500 if (device == "cuda" and dim < 3) else 128
+        pts = torch.randn(n, dim, generator=gen, dtype=torch.float32).to(device)
+        qry = torch.randn(64, dim, generator=gen, dtype=torch.float32).to(device)
+        k = 5
+
+        idx, d2 = knn(pts, qry, k)
+        ref_d2, ref_idx = torch.topk(
+            torch.cdist(qry, pts, p=2.0, compute_mode="donot_use_mm_for_euclid_dist").square(),
+            k=k,
+            dim=-1,
+            largest=False,
+            sorted=True,
+        )
+        assert idx.dtype == torch.int32 and d2.dtype == torch.float32
+        assert torch.equal(idx, ref_idx.to(torch.int32))
+        torch.testing.assert_close(d2, ref_d2, atol=1e-5, rtol=1e-5)
+
+    def test_mismatched_dims_rejected(self):
+        import torch
+        from physicsnemo_ops.torch import knn
+
+        with pytest.raises(ValueError, match="expected points"):
+            knn(torch.randn(10, 2), torch.randn(5, 3), 2)
