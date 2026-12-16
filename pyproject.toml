@@ -47,7 +47,7 @@ jax = [
   "jax>=0.11; python_version >= '3.12'",
   "jax[cuda13]>=0.11; sys_platform == 'linux' and python_version >= '3.12'",
 ]
-cupy = ["cupy-cuda13x>=14"]
+cupy = ["cupy-cuda13x>=14; sys_platform == 'linux'"]  # no macOS wheels
 
 # Development only; never published.
 [dependency-groups]
