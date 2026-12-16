@@ -39,3 +39,7 @@ The `physicsnemo_ops.cuda` frontend is a raw, non-differentiable interface for a
 ## Lazy Imports and Dependency Isolation
 
 Importing `physicsnemo_ops` never imports `torch`, `jax`, or `cupy`. Each framework is imported only when its subpackage (`physicsnemo_ops.torch`, `physicsnemo_ops.jax`, or `physicsnemo_ops.cuda`) is imported. This keeps startup fast and lets projects install only the extra they need.
+
+## C++ (Coming Soon)
+
+The `physicsnemo-ops-backend` package will also provide a C++ only, header based interface to the same optimized kernels. Use it to integrate the ops into custom frameworks and applications outside Python. See the [C++ API reference](/api-reference/cpp).

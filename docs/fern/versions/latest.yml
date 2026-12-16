@@ -77,6 +77,9 @@ navigation:
       - page: CUDA / CuPy Frontend
         path: ../generated/api-reference/cuda.mdx
         slug: cuda
+      - page: C++ (Coming Soon)
+        path: ../generated/api-reference/cpp.mdx
+        slug: cpp
   - page: Release Notes
     path: ../../pages/release-notes.mdx
     slug: release-notes

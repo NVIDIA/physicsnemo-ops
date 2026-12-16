@@ -5,9 +5,9 @@ description: "Framework-agnostic physics-ML operations callable from PyTorch, JA
 
 NVIDIA PhysicsNeMo Ops (`physicsnemo-ops`) provides core computational primitives for physics-ML workloads - including spatial neighbor search, linear-complexity attention building blocks, fused MLPs, residual norms, scatter and CSR segment reductions, and mesh signed distance fields - through a single interface across PyTorch, JAX, and CuPy.
 
-Every operation ships with a native framework implementation (and Triton GPU kernels where applicable) so models run out of the box on CPU or GPU. When the optional `physicsnemo-ops-backend` package of compiled CUDA kernels is installed, calls dispatch to it automatically with the same API and numerical contract.
+Every operation ships with a native framework implementation (and Triton GPU kernels where applicable) so models run out of the box on CPU or GPU. When the optional `physicsnemo-ops-backend` package of optimized kernels for NVIDIA hardware is installed, calls dispatch automatically to the most performant implementation with the same API and numerical contract.
 
-> `physicsnemo-ops` is currently available open source on github.  The optional, optimized backend of compiled CUDA kernels will be available soon!
+> `physicsnemo-ops` is currently available open source on github.  The optional, optimized backend of compiled CUDA kernels will be available soon! The backend will also support a C++ only, header based interface to the same optimized kernels.
 
 ## Skip Ahead
 
@@ -36,6 +36,8 @@ PhysicsNeMo Ops focuses on the recurring bottlenecks in neural operators, mesh a
 - **Attention and slice attention** — `attn_sdpa`, `attn_lse_reduce`, `attn_apply`, `slice_attn_softmax_reduce`, and `slice_attn_flash_encode` for linear-complexity physics transformers (such as Transolver and FLARE).
 - **Layers and epilogues** — `fused_mlp`, `layer_norm`, `rms_norm` (with fused residual add), and `epilogue`.
 - **Geometry** — `sdf_build`, `sdf_query`, and `signed_distance_field` for exact signed distance queries against triangle meshes.
+
+> Missing an op you need? Request it with a [GitHub issue](https://github.com/NVIDIA/physicsnemo-ops/issues/new?template=op-request.yml).
 
 ## Core Concepts
 
