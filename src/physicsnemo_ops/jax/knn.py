@@ -136,7 +136,10 @@ def _knn_native(points: jax.Array, queries: jax.Array, k: int) -> tuple[jax.Arra
                 ``(indices [kk], dists [kk])``.
             """
             d = p - x
-            d2 = jnp.sum(d * d, axis=-1)
+            if d.shape[-1] == 3:
+                d2 = d[:, 0] * d[:, 0] + d[:, 1] * d[:, 1] + d[:, 2] * d[:, 2]
+            else:
+                d2 = jnp.sum(d * d, axis=-1)
             d2 = jnp.where(jnp.isfinite(d2), d2, jnp.inf)  # a NaN / inf point is no neighbour
             neg_d2, idx = jax.lax.top_k(-d2, kk)  # ties resolve to lowest index
             return jnp.where(jnp.isinf(neg_d2), -1, idx), -neg_d2

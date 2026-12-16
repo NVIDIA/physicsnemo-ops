@@ -220,7 +220,11 @@ def _radius_search_cpu(
             """
             x, query_index = query
             d = p - x
-            within = jnp.sum(d * d, axis=-1) <= radius_sq
+            if d.shape[-1] == 3:
+                d2 = d[:, 0] * d[:, 0] + d[:, 1] * d[:, 1] + d[:, 2] * d[:, 2]
+            else:
+                d2 = jnp.sum(d * d, axis=-1)
+            within = d2 <= radius_sq
             hits = jnp.sum(within)
             # Unsaturated: the smallest hit ids (top_k of the negated ids, misses last).
             neg, _ = jax.lax.top_k(jnp.where(within, -point_ids, -num_points), take)
