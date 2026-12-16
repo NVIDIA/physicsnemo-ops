@@ -25,7 +25,7 @@ from jaxtyping import Float, Int
 
 import jax
 from physicsnemo_ops import _C
-from physicsnemo_ops.ops.radius_search import RADIUS_SEARCH, sample_mode_code
+from physicsnemo_ops.ops.radius_search import RADIUS_SEARCH, RADIUS_SEARCH_CSR, sample_mode_code
 
 from ._dispatch import use_cuda_path
 from ._spec import jax_dtype, spec
@@ -330,3 +330,73 @@ def radius_search(
     if was_unbatched:
         return indices.squeeze(0), counts.squeeze(0)
     return indices, counts
+
+
+def radius_search_csr(
+    points: Float[jax.Array, "*batch n_points 3"],
+    queries: Float[jax.Array, "*batch n_queries 3"],
+    radius: float,
+) -> tuple[Int[jax.Array, " n_edges"], Int[jax.Array, " n_queries_plus_1"]]:
+    """
+    Find all points within ``radius`` of every query, returned in CSR layout.
+
+    Parameters
+    ----------
+    points : Float[jax.Array, "*batch n_points 3"]
+        Reference point cloud, float32, shape ``(N, 3)`` or ``(B, N, 3)``.
+    queries : Float[jax.Array, "*batch n_queries 3"]
+        Query point cloud, float32, matching batch structure.
+    radius : float
+        Positive finite radius. Boundary points are included.
+
+    Returns
+    -------
+    indices : Int[jax.Array, " n_edges"]
+        Int32 flat point indices ``b * N + p`` for every hit.
+    offsets : Int[jax.Array, " n_queries_plus_1"]
+        Int32 monotone CSR offsets of length ``B * Q + 1`` (``Q + 1`` when
+        unbatched).
+
+    Notes
+    -----
+    The output length ``E`` is data-dependent, so this function cannot be
+    traced under ``jax.jit``. For a JIT-compatible fixed-capacity search, use
+    :func:`radius_search`.
+    """
+    RADIUS_SEARCH_CSR.validate(spec(points), spec(queries), radius)
+    if points.ndim == 2:
+        pts, qry = points[None], queries[None]
+    else:
+        pts, qry = points, queries
+    batch, n, num_queries = pts.shape[0], pts.shape[1], qry.shape[1]
+    if batch == 0 or n == 0 or num_queries == 0:
+        return (
+            jnp.empty((0,), dtype=jnp.int32),
+            jnp.zeros((batch * num_queries + 1,), dtype=jnp.int32),
+        )
+
+    radius_sq = jnp.float32(radius) ** jnp.float32(2)
+    chunk = max(1, (1 << 24) // n)
+    count_parts: list[jax.Array] = []
+    index_parts: list[jax.Array] = []
+    for b in range(batch):
+        p = pts[b]
+        for start in range(0, num_queries, chunk):
+            q_chunk = qry[b, start : start + chunk]
+            dx = p[None, :, 0] - q_chunk[:, None, 0]
+            dy = p[None, :, 1] - q_chunk[:, None, 1]
+            dz = p[None, :, 2] - q_chunk[:, None, 2]
+            d2 = dx * dx + dy * dy + dz * dz
+            hits = jnp.isfinite(d2) & (d2 <= radius_sq)
+            count_parts.append(jnp.sum(hits, axis=1, dtype=jnp.int32))
+            _, cols = jnp.nonzero(hits)
+            cols = cols.astype(jnp.int32)
+            if b > 0:
+                cols = cols + jnp.int32(b * n)
+            index_parts.append(cols)
+    counts = jnp.concatenate(count_parts)
+    offsets = jnp.concatenate(
+        [jnp.zeros((1,), dtype=jnp.int32), jnp.cumsum(counts, dtype=jnp.int32)]
+    )
+    indices = jnp.concatenate(index_parts)
+    return indices, offsets

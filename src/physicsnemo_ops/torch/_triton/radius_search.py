@@ -201,3 +201,161 @@ def radius_search(
                 points[c], queries[c, rows], radius, k, sample_mode, generator
             )
     return indices, counts
+
+
+@triton.jit
+def _csr_count_kernel(
+    queries_ptr,
+    points_ptr,
+    cell_start_ptr,
+    out_count_ptr,
+    ox,
+    oy,
+    oz,
+    cell,
+    nx,
+    ny,
+    nz,
+    radius_sq,
+):
+    """Count all hits of query ``program_id(0)`` within ``radius_sq``."""
+    q = tl.program_id(0).to(tl.int64)
+    qx, qy, qz = load_xyz(queries_ptr, q)
+    found = 0
+    if is_finite(qx, qy, qz):
+        cx = cell_coord(qx, ox, cell)
+        cy = cell_coord(qy, oy, cell)
+        cz = cell_coord(qz, oz, cell)
+        for ix in range(tl.maximum(cx - 1, 0), tl.minimum(cx + 1, nx - 1) + 1):
+            for iy in range(tl.maximum(cy - 1, 0), tl.minimum(cy + 1, ny - 1) + 1):
+                for iz in range(tl.maximum(cz - 1, 0), tl.minimum(cz + 1, nz - 1) + 1):
+                    first, last = cell_points(cell_start_ptr, ix, iy, iz, ny, nz)
+                    for p in range(first, last):
+                        px, py, pz = load_xyz(points_ptr, p)
+                        dx, dy, dz = px - qx, py - qy, pz - qz
+                        if dx * dx + dy * dy + dz * dz <= radius_sq:
+                            found += 1
+    tl.store(out_count_ptr + q, found)
+
+
+@triton.jit
+def _csr_fill_kernel(
+    queries_ptr,
+    points_ptr,
+    order_ptr,
+    cell_start_ptr,
+    offsets_ptr,
+    out_index_ptr,
+    point_offset,
+    ox,
+    oy,
+    oz,
+    cell,
+    nx,
+    ny,
+    nz,
+    radius_sq,
+):
+    """Write all hits of query ``program_id(0)`` into its CSR slice."""
+    q = tl.program_id(0).to(tl.int64)
+    pos = tl.load(offsets_ptr + q).to(tl.int64)
+    end = tl.load(offsets_ptr + q + 1).to(tl.int64)
+    if pos == end:
+        return
+    qx, qy, qz = load_xyz(queries_ptr, q)
+    cx = cell_coord(qx, ox, cell)
+    cy = cell_coord(qy, oy, cell)
+    cz = cell_coord(qz, oz, cell)
+    for ix in range(tl.maximum(cx - 1, 0), tl.minimum(cx + 1, nx - 1) + 1):
+        for iy in range(tl.maximum(cy - 1, 0), tl.minimum(cy + 1, ny - 1) + 1):
+            for iz in range(tl.maximum(cz - 1, 0), tl.minimum(cz + 1, nz - 1) + 1):
+                first, last = cell_points(cell_start_ptr, ix, iy, iz, ny, nz)
+                for p in range(first, last):
+                    px, py, pz = load_xyz(points_ptr, p)
+                    dx, dy, dz = px - qx, py - qy, pz - qz
+                    if dx * dx + dy * dy + dz * dz <= radius_sq:
+                        tl.store(out_index_ptr + pos, tl.load(order_ptr + p) + point_offset)
+                        pos += 1
+
+
+def radius_search_csr(
+    points: torch.Tensor,
+    queries: torch.Tensor,
+    radius: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Run unbounded 2-pass grid radius search on batched, contiguous CUDA inputs.
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        ``(B, N, 3)`` float32.
+    queries : torch.Tensor
+        ``(B, Q, 3)`` float32.
+    radius : float
+        Positive finite radius.
+
+    Returns
+    -------
+    indices : torch.Tensor
+        ``(E,)`` int32 flat point indices ``b * N + p``.
+    offsets : torch.Tensor
+        ``(B * Q + 1,)`` int32 monotone CSR offsets.
+    """
+    b, n, q = points.shape[0], points.shape[1], queries.shape[1]
+    device = points.device
+    offsets = torch.zeros(b * q + 1, dtype=torch.int32, device=device)
+    if b == 0 or n == 0 or q == 0:
+        return torch.empty(0, dtype=torch.int32, device=device), offsets
+
+    radius_sq = float(torch.tensor(radius, dtype=torch.float32) ** 2)
+    counts = torch.zeros(b * q, dtype=torch.int32, device=device)
+    grids: list[grid_mod.Grid | None] = []
+    for c in range(b):
+        g = grid_mod.build(points[c], cell=float(radius))
+        if g.order.numel() == 0:
+            grids.append(None)
+            continue
+        grids.append(g)
+        ox, oy, oz = g.origin.tolist()
+        _csr_count_kernel[(q,)](
+            queries[c],
+            g.sorted_points,
+            g.cell_start,
+            counts[c * q : (c + 1) * q],
+            ox,
+            oy,
+            oz,
+            g.cell,
+            *g.dims,
+            radius_sq,
+            enable_fp_fusion=False,
+        )
+
+    torch.cumsum(counts, 0, out=offsets[1:])
+    total_edges = int(offsets[-1].item())
+    indices = torch.empty(total_edges, dtype=torch.int32, device=device)
+    if total_edges == 0:
+        return indices, offsets
+
+    for c, grid_obj in enumerate(grids):
+        if grid_obj is None:
+            continue
+        ox, oy, oz = grid_obj.origin.tolist()
+        _csr_fill_kernel[(q,)](
+            queries[c],
+            grid_obj.sorted_points,
+            grid_obj.order,
+            grid_obj.cell_start,
+            offsets[c * q : (c + 1) * q + 1],
+            indices,
+            c * n,
+            ox,
+            oy,
+            oz,
+            grid_obj.cell,
+            *grid_obj.dims,
+            radius_sq,
+            enable_fp_fusion=False,
+        )
+    return indices, offsets

@@ -304,3 +304,57 @@ def radius_search(
                 points[b], queries[b, rows], radius, max_neighbors, sample_mode, generator
             )
     return indices, counts
+
+
+def search_csr(
+    points: torch.Tensor,
+    queries: torch.Tensor,
+    radius: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Search every cloud by chunked brute force, returning all hits in CSR layout.
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        Contiguous ``(B, N, 3)`` float32.
+    queries : torch.Tensor
+        Contiguous ``(B, Q, 3)`` float32.
+    radius : float
+        Positive finite radius.
+
+    Returns
+    -------
+    indices : torch.Tensor
+        ``(E,)`` int32 flat point indices ``b * N + p``.
+    offsets : torch.Tensor
+        ``(B * Q + 1,)`` int32 monotone CSR offsets.
+    """
+    batch, n, num_queries = points.shape[0], points.shape[1], queries.shape[1]
+    device = points.device
+    offsets = torch.zeros(batch * num_queries + 1, dtype=torch.int32, device=device)
+    if batch == 0 or n == 0 or num_queries == 0:
+        return torch.empty(0, dtype=torch.int32, device=device), offsets
+
+    radius_sq = float(torch.tensor(radius, dtype=torch.float32) ** 2)
+    chunk = max(1, CHUNK_PAIRS // n)
+    counts = torch.zeros(batch * num_queries, dtype=torch.int32, device=device)
+    parts: list[torch.Tensor] = []
+    for b in range(batch):
+        pts = points[b]
+        for start in range(0, num_queries, chunk):
+            q_chunk = queries[b, start : start + chunk]
+            dx = pts[None, :, 0] - q_chunk[:, None, 0]
+            dy = pts[None, :, 1] - q_chunk[:, None, 1]
+            dz = pts[None, :, 2] - q_chunk[:, None, 2]
+            d2 = dx * dx + dy * dy + dz * dz
+            hits = torch.isfinite(d2) & (d2 <= radius_sq)
+            row_slice = slice(b * num_queries + start, b * num_queries + start + q_chunk.shape[0])
+            counts[row_slice] = hits.sum(dim=1, dtype=torch.int32)
+            col_idx = torch.nonzero(hits, as_tuple=False)[:, 1].to(torch.int32)
+            if b > 0:
+                col_idx = col_idx + (b * n)
+            parts.append(col_idx)
+    torch.cumsum(counts, 0, out=offsets[1:])
+    indices = torch.cat(parts) if parts else torch.empty(0, dtype=torch.int32, device=device)
+    return indices, offsets

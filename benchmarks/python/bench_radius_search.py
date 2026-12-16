@@ -92,6 +92,21 @@ def bench_latency_small(gpu_bench, impl):
     gpu_bench(fn, group="radius_search/latency-small", kernel_median=False)
 
 
+@pytest.mark.gpu
+@pytest.mark.torch
+@pytest.mark.parametrize("case", data.RADIUS_CASES_SEL)
+def bench_csr_forward(gpu_bench, case):
+    """Unbounded CSR radius search on the same layouts (pno only)."""
+    import torch
+    from physicsnemo_ops.torch import radius_search_csr
+
+    _num_points, _num_queries, radius, _max_neighbors, _layout = data.RADIUS_CASES[case]
+    pts_np, qry_np = data.make_radius_problem(case)
+    points = torch.from_numpy(pts_np).cuda()[None]
+    queries = torch.from_numpy(qry_np).cuda()[None]
+    gpu_bench(lambda: radius_search_csr(points, queries, radius), group="radius_search_csr/gpu")
+
+
 @pytest.mark.torch
 @pytest.mark.parametrize("case", data.RADIUS_CPU_CASES)
 @pytest.mark.parametrize("impl", IMPLS)

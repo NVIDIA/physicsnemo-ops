@@ -24,7 +24,7 @@ from jaxtyping import Float, Int
 import torch
 from physicsnemo_ops import _C, _backend
 from physicsnemo_ops._core.dispatch import Dispatch
-from physicsnemo_ops.ops.radius_search import RADIUS_SEARCH, sample_mode_code
+from physicsnemo_ops.ops.radius_search import RADIUS_SEARCH, RADIUS_SEARCH_CSR, sample_mode_code
 
 from . import _radius_search_native as _native
 from . import _triton
@@ -386,4 +386,233 @@ def radius_search(
     return cast(
         tuple[torch.Tensor, torch.Tensor],
         _radius_search_op(points, queries, radius, max_neighbors, sample_mode_code(sample)),
+    )
+
+
+# ------------------------------------------------------- radius_search_csr
+
+
+def _validate_and_normalize_csr(
+    points: torch.Tensor,
+    queries: torch.Tensor,
+    radius: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Validate against ``RADIUS_SEARCH_CSR`` and normalize to ``[B, N, 3]`` / ``[B, Q, 3]``.
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        Reference points.
+    queries : torch.Tensor
+        Query points.
+    radius : float
+        Search radius.
+
+    Returns
+    -------
+    points : torch.Tensor
+        Contiguous ``(B, N, 3)`` reference points.
+    queries : torch.Tensor
+        Contiguous ``(B, Q, 3)`` query points.
+    """
+    RADIUS_SEARCH_CSR.validate(spec(points), spec(queries), radius)
+    if points.ndim == 2:
+        return points.unsqueeze(0).contiguous(), queries.unsqueeze(0).contiguous()
+    return points.contiguous(), queries.contiguous()
+
+
+radius_search_csr_impls = Dispatch("radius_search_csr")
+
+
+def _triton_csr_supports(points: torch.Tensor, queries: torch.Tensor, radius: float) -> bool:
+    """
+    Report whether the Triton CSR kernel serves a call.
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        ``(B, N, 3)`` float32.
+    queries : torch.Tensor
+        ``(B, Q, 3)`` float32.
+    radius : float
+        Search radius.
+
+    Returns
+    -------
+    bool
+        On CUDA, with Triton available.
+    """
+    return points.is_cuda and _triton.available()
+
+
+@radius_search_csr_impls.register(
+    "triton", priority=20, supports=_triton_csr_supports, devices=("cuda",)
+)
+def _triton_csr_impl(
+    points: torch.Tensor, queries: torch.Tensor, radius: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Run unbounded CSR radius search with the Triton grid kernels.
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        Contiguous ``(B, N, 3)`` float32 on CUDA.
+    queries : torch.Tensor
+        Contiguous ``(B, Q, 3)`` float32 on CUDA.
+    radius : float
+        Search radius.
+
+    Returns
+    -------
+    indices : torch.Tensor
+        ``(E,)`` int32 flat point indices.
+    offsets : torch.Tensor
+        ``(B * Q + 1,)`` int32 CSR offsets.
+    """
+    from ._triton import radius_search as triton_rs
+
+    return triton_rs.radius_search_csr(points, queries, radius)
+
+
+@radius_search_csr_impls.register("native", priority=10)
+def _native_csr_impl(
+    points: torch.Tensor, queries: torch.Tensor, radius: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Run unbounded CSR radius search by chunked brute force (any device).
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        Contiguous ``(B, N, 3)`` float32.
+    queries : torch.Tensor
+        Contiguous ``(B, Q, 3)`` float32.
+    radius : float
+        Search radius.
+
+    Returns
+    -------
+    indices : torch.Tensor
+        ``(E,)`` int32 flat point indices.
+    offsets : torch.Tensor
+        ``(B * Q + 1,)`` int32 CSR offsets.
+    """
+    return _native.search_csr(points, queries, radius)
+
+
+def _run_csr(
+    points: torch.Tensor, queries: torch.Tensor, radius: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Validate and dispatch an unbounded CSR radius-search call.
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        Reference points, ``(N, 3)`` or ``(B, N, 3)`` float32.
+    queries : torch.Tensor
+        Query points, ``(Q, 3)`` or ``(B, Q, 3)`` float32.
+    radius : float
+        Positive finite search radius.
+
+    Returns
+    -------
+    indices : torch.Tensor
+        ``(E,)`` int32 flat point indices.
+    offsets : torch.Tensor
+        ``(B * Q + 1,)`` int32 CSR offsets.
+    """
+    pts, qry = _validate_and_normalize_csr(points, queries, radius)
+    out: tuple[torch.Tensor, torch.Tensor] = radius_search_csr_impls(pts, qry, float(radius))
+    return out
+
+
+@torch.library.custom_op("physicsnemo_ops::radius_search_csr", mutates_args=(), device_types="cuda")
+def _radius_search_csr_op(
+    points: torch.Tensor, queries: torch.Tensor, radius: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Run the CUDA unbounded CSR radius-search custom operator.
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        Float32 reference points, unbatched or batched.
+    queries : torch.Tensor
+        Float32 queries with matching batch structure and device.
+    radius : float
+        Positive finite search radius.
+
+    Returns
+    -------
+    indices : torch.Tensor
+        ``(E,)`` int32 flat point indices.
+    offsets : torch.Tensor
+        ``(B * Q + 1,)`` int32 CSR offsets.
+    """
+    return _run_csr(points, queries, radius)
+
+
+@_radius_search_csr_op.register_kernel("cpu")
+def _(
+    points: torch.Tensor, queries: torch.Tensor, radius: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Run unbounded CSR radius search on CPU."""
+    return _run_csr(points, queries, radius)
+
+
+@_radius_search_csr_op.register_fake
+def _(
+    points: torch.Tensor, queries: torch.Tensor, radius: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Infer output tensors for fake mode and torch.compile."""
+    del points, radius
+    (_, indices_dtype), (offsets_shape, offsets_dtype) = RADIUS_SEARCH_CSR.abstract_eval(
+        tuple(queries.shape)
+    )
+    num_edges = torch.library.get_ctx().new_dynamic_size()
+    return (
+        queries.new_empty((num_edges,), dtype=torch_dtype(indices_dtype)),
+        queries.new_empty(offsets_shape, dtype=torch_dtype(offsets_dtype)),
+    )
+
+
+def radius_search_csr(
+    points: Float[torch.Tensor, "*batch n_points 3"],
+    queries: Float[torch.Tensor, "*batch n_queries 3"],
+    radius: float,
+) -> tuple[Int[torch.Tensor, " n_edges"], Int[torch.Tensor, " n_queries_plus_1"]]:
+    """
+    Find all points within ``radius`` of every query, returned in CSR layout.
+
+    Parameters
+    ----------
+    points : Float[torch.Tensor, "*batch n_points 3"]
+        Reference point cloud, float32, shape ``(N, 3)`` or ``(B, N, 3)``.
+    queries : Float[torch.Tensor, "*batch n_queries 3"]
+        Query point cloud, float32, matching batch structure and device.
+    radius : float
+        Positive finite radius. Points exactly on the boundary are included.
+
+    Returns
+    -------
+    indices : Int[torch.Tensor, " n_edges"]
+        Int32 flat point indices ``b * N + p`` for every hit.
+    offsets : Int[torch.Tensor, " n_queries_plus_1"]
+        Int32 monotone CSR offsets of length ``B * Q + 1`` (``Q + 1`` when
+        unbatched). Query ``(b, q)`` owns
+        ``indices[offsets[b * Q + q] : offsets[b * Q + q + 1]]``.
+
+    Notes
+    -----
+    Neighbor order within each query's slice is unspecified. Allocating
+    ``indices`` requires knowing the total hit count ``E``, which synchronizes
+    the host once on CUDA. For a sync-free fixed-capacity search, use
+    :func:`radius_search`. Selection is discrete and non-differentiable.
+    """
+    return cast(
+        tuple[torch.Tensor, torch.Tensor],
+        _radius_search_csr_op(points, queries, float(radius)),
     )
