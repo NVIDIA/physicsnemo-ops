@@ -18,7 +18,9 @@
 # Managed by the PhysicsNeMo docs template. Pull updates with `copier update`.
 
 instances:
-  - url: nvidia-physicsnemo-ops.docs.buildwithfern.com
+  - url: nvidia-physicsnemo-ops.docs.buildwithfern.com/physicsnemo-ops
+    custom-domain: docs.nvidia.com/physicsnemo-ops
+    multi-source: true
 
 title: NVIDIA PhysicsNeMo Ops
 
