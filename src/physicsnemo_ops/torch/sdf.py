@@ -361,6 +361,34 @@ def _backend_build(vertices: torch.Tensor, faces: torch.Tensor) -> list[torch.Te
     return built
 
 
+@sdf_build_impls.register(
+    "triton",
+    priority=20,
+    supports=lambda vertices, _faces: (
+        vertices.is_cuda and _triton.available() and vertices.dtype == torch.float32
+    ),
+    devices=("cuda",),
+)
+def _triton_build(vertices: torch.Tensor, faces: torch.Tensor) -> list[torch.Tensor]:
+    """
+    Build the structure for the Triton query path (delegates to ``_native_build``).
+
+    Parameters
+    ----------
+    vertices : torch.Tensor
+        Contiguous ``[V, 3]`` float32 CUDA vertices.
+    faces : torch.Tensor
+        Contiguous ``[F, 3]`` int32 CUDA faces.
+
+    Returns
+    -------
+    list of torch.Tensor
+        ``[flags]`` (empty backend data; the Triton query builds its own grid).
+    """
+    built: list[torch.Tensor] = _native_build(vertices, faces)
+    return built
+
+
 @sdf_build_impls.register("native", priority=10)
 def _native_build(vertices: torch.Tensor, faces: torch.Tensor) -> list[torch.Tensor]:
     """
