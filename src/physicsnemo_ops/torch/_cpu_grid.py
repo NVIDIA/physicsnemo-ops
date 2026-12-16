@@ -99,7 +99,19 @@ def build_point_grid(
     max_cells = _MAX_CELLS_PER_POINT * m + 64
 
     def _dims(side: float) -> tuple[int, int, int]:
-        """Compute cells per axis for ``side``."""
+        """
+        Compute cells per axis for ``side``.
+
+        Parameters
+        ----------
+        side : float
+            Cell side length.
+
+        Returns
+        -------
+        tuple of int
+            ``(nx, ny, nz)``.
+        """
         return (
             int(extent[0] // side) + 1,
             int(extent[1] // side) + 1,
@@ -136,9 +148,52 @@ def build_point_grid(
     ijk = ((pts - lo) / side).floor().long()
     ijk = torch.minimum(ijk, torch.tensor(dims, dtype=torch.long) - 1).clamp(min=0)
     cid = (ijk[:, 0] * ny + ijk[:, 1]) * nz + ijk[:, 2]
-    cid, perm = torch.sort(cid, stable=True)
-    cell_start = torch.searchsorted(cid, torch.arange(num_cells + 1))
+    perm = torch.argsort(cid)
+    cell_start = torch.zeros(num_cells + 1, dtype=torch.long)
+    torch.cumsum(torch.bincount(cid, minlength=num_cells), 0, out=cell_start[1:])
     return CpuGrid(lo, hi, side, dims, ids[perm], pts[perm].contiguous(), cell_start)
+
+
+def expand_runs(
+    starts: torch.Tensor,
+    ends: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Expand ``(m, s)`` contiguous point runs ``[starts, ends)`` into flat ``(local_q, sorted_p)``.
+
+    Parameters
+    ----------
+    starts, ends : torch.Tensor
+        ``(m, s)`` int64 run endpoints (empty runs have ``ends <= starts``).
+
+    Returns
+    -------
+    rep_q : torch.Tensor
+        ``(C,)`` int64 local query index in ``[0, m)`` (already sorted).
+    rep_p : torch.Tensor
+        ``(C,)`` int64 sorted point index.
+    """
+    m, s = starts.shape
+    st = starts.reshape(-1)
+    lens = (ends.reshape(-1) - st).clamp(min=0)
+    nz = lens > 0
+    if not bool(nz.any()):
+        empty = torch.empty(0, dtype=torch.long)
+        return empty, empty
+
+    nz_starts = st[nz]
+    nz_lens = lens[nz]
+    nz_q = torch.arange(m).repeat_interleave(s)[nz]
+    total = int(nz_lens.sum())
+    seg_ends = nz_lens.cumsum(0)
+    seg_starts = seg_ends - nz_lens
+    rep_q = nz_q.repeat_interleave(nz_lens)
+    rep_p = (
+        torch.arange(total)
+        - seg_starts.repeat_interleave(nz_lens)
+        + nz_starts.repeat_interleave(nz_lens)
+    )
+    return rep_q, rep_p
 
 
 def expand_cells(
@@ -165,28 +220,9 @@ def expand_cells(
     rep_p : torch.Tensor
         ``(C,)`` int64 sorted point index.
     """
-    m, s = nb_cid.shape
-    starts = torch.where(in_bounds, cell_start[nb_cid], 0).reshape(-1)
-    ends = torch.where(in_bounds, cell_start[nb_cid + 1], 0).reshape(-1)
-    lens = ends - starts
-    nz = lens > 0
-    if not bool(nz.any()):
-        empty = torch.empty(0, dtype=torch.long)
-        return empty, empty
-
-    nz_starts = starts[nz]
-    nz_lens = lens[nz]
-    nz_q = torch.arange(m).repeat_interleave(s)[nz]
-    total = int(nz_lens.sum())
-    seg_ends = nz_lens.cumsum(0)
-    seg_starts = seg_ends - nz_lens
-    rep_q = nz_q.repeat_interleave(nz_lens)
-    rep_p = (
-        torch.arange(total)
-        - seg_starts.repeat_interleave(nz_lens)
-        + nz_starts.repeat_interleave(nz_lens)
-    )
-    return rep_q, rep_p
+    starts = torch.where(in_bounds, cell_start[nb_cid], 0)
+    ends = torch.where(in_bounds, cell_start[nb_cid + 1], 0)
+    return expand_runs(starts, ends)
 
 
 def _morton3d(coords_01: torch.Tensor) -> torch.Tensor:
@@ -206,7 +242,19 @@ def _morton3d(coords_01: torch.Tensor) -> torch.Tensor:
     c = (coords_01.clamp(0.0, 1.0) * 1023.0).to(torch.int32)
 
     def _expand(v: torch.Tensor) -> torch.Tensor:
-        """Spread 10 bits of ``v`` across 30 bits (every 3rd bit)."""
+        """
+        Spread 10 bits of ``v`` across 30 bits (every 3rd bit).
+
+        Parameters
+        ----------
+        v : torch.Tensor
+            10-bit integer coordinates.
+
+        Returns
+        -------
+        torch.Tensor
+            Bit-interleaved int32 tensor.
+        """
         v = (v | (v << 16)) & 0x030000FF
         v = (v | (v << 8)) & 0x0300F00F
         v = (v | (v << 4)) & 0x030C30C3
@@ -311,5 +359,7 @@ def box_d2(q: torch.Tensor, lo: torch.Tensor, hi: torch.Tensor) -> torch.Tensor:
     torch.Tensor
         ``(...,)`` squared distances (0 inside the box).
     """
-    d = torch.clamp(lo - q, min=0.0) + torch.clamp(q - hi, min=0.0)
-    return (d * d).sum(dim=-1)
+    d = torch.maximum(lo - q, q - hi)
+    d.clamp_(min=0.0)
+    d.square_()
+    return d.sum(dim=-1)

@@ -388,9 +388,10 @@ def _closest_on_triangle(a, b, c, degenerate, p):
         feature = torch.where(mask, code, feature)
         in_region |= mask
     fallback = degenerate | (~in_region & ~(total > 0))
-    seg_point, _, seg_feature = _closest_on_degenerate(a, b, c, p)
-    point = torch.where(fallback[..., None], seg_point, point)
-    feature = torch.where(fallback, seg_feature, feature)
+    if bool(fallback.any()):
+        seg_point, _, seg_feature = _closest_on_degenerate(a, b, c, p)
+        point = torch.where(fallback[..., None], seg_point, point)
+        feature = torch.where(fallback, seg_feature, feature)
     return point, feature
 
 
@@ -465,9 +466,10 @@ def _closest_via_bvh_cpu(
     t_lo = torch.minimum(torch.minimum(a, b), c)
     t_hi = torch.maximum(torch.maximum(a, b), c)
     centroids = (a + b + c) / 3.0
-    bvh = build_lbvh(t_lo, t_hi, centroids, leaf_size=16)
+    bvh = build_lbvh(t_lo, t_hi, centroids, leaf_size=8)
     ls = bvh.leaf_size
     sa, sb, sc, sdeg = a[bvh.order], b[bvh.order], c[bvh.order], degenerate[bvh.order]
+    s_lo, s_hi = t_lo[bvh.order], t_hi[bvh.order]
     slot = torch.arange(ls)[None, :]
 
     q_finite = torch.isfinite(points).all(1)
@@ -476,32 +478,28 @@ def _closest_via_bvh_cpu(
         return point, feat, face, hit
 
     qf = points[q_rows]
-    # Pass 1: beam-width-4 nearest-box descent for a tight upper bound per query.
+    # Pass 1: beam-width-4 nearest-box descent with fast vertex bound -> tight upper bound.
     nodes = torch.ones((qf.shape[0], 1), dtype=torch.long)
     for _ in range(bvh.depth):
-        cand = torch.cat([nodes * 2, nodes * 2 + 1], dim=1)  # (Q, 2*W)
+        cand = torch.cat([nodes * 2, nodes * 2 + 1], dim=1)
         cd2 = box_d2(qf[:, None, :], bvh.tree_lo[cand], bvh.tree_hi[cand])
         keep_w = min(4, cand.shape[1])
         top_pos = torch.topk(cd2, keep_w, dim=1, largest=False).indices
         nodes = cand.gather(1, top_pos)
-    leaf_ids = nodes - bvh.pow2  # (Q, W)
+    leaf_ids = nodes - bvh.pow2
     t_idx = (leaf_ids[:, :, None] * ls + slot[None, :, :]).reshape(qf.shape[0], -1)
     valid = t_idx < n_faces
     t_idx_c = t_idx.clamp(max=n_faces - 1)
-    bound = torch.empty(qf.shape[0], dtype=dtype)
-    p1_chunk = max(1, _PAIRS // t_idx_c.shape[1])
-    for lo_p in range(0, qf.shape[0], p1_chunk):
-        hi_p = min(qf.shape[0], lo_p + p1_chunk)
-        sl = t_idx_c[lo_p:hi_p]
-        cp0, _ = _closest_on_triangle(sa[sl], sb[sl], sc[sl], sdeg[sl], qf[lo_p:hi_p, None, :])
-        diff0 = qf[lo_p:hi_p, None, :] - cp0
-        d2_0 = _dot(diff0, diff0).clamp(max=torch.finfo(dtype).max)
-        d2_0 = torch.where(valid[lo_p:hi_p] & ~d2_0.isnan(), d2_0, math.inf)
-        bound[lo_p:hi_p] = torch.minimum(d2_0.amin(dim=1), max_d2)
+    va = qf[:, None, :] - sa[t_idx_c]
+    vb = qf[:, None, :] - sb[t_idx_c]
+    vc = qf[:, None, :] - sc[t_idx_c]
+    v_d2 = torch.minimum(torch.minimum(_dot(va, va), _dot(vb, vb)), _dot(vc, vc))
+    v_d2 = torch.where(valid & ~v_d2.isnan(), v_d2, math.inf)
+    bound = torch.minimum(v_d2.amin(dim=1), max_d2)
 
-    # Pass 2: pruned level-by-level traversal in query chunks.
-    q_chunk = 512
-    leaf_chunk = max(1, _PAIRS // ls)
+    # Pass 2: pruned level-by-level traversal + per-triangle AABB pre-filter.
+    q_chunk = 8192
+    pair_chunk = _PAIRS
     eps = 1e-5 if dtype == torch.float32 else 1e-11
     for qs in range(0, qf.shape[0], q_chunk):
         qe = min(qf.shape[0], qs + q_chunk)
@@ -524,58 +522,63 @@ def _closest_via_bvh_cpu(
         if act_q.numel() == 0:
             continue
 
-        # Stream surviving (q, leaf) pairs in bounded chunks so worst-case
-        # equidistant queries (e.g. center of a sphere) stay memory-bounded.
+        # Expand leaves into flat (q, sorted_tri) pairs and filter by per-triangle AABB.
+        leaves = act_n - bvh.pow2
+        tri_idx = (leaves[:, None] * ls + slot).reshape(-1)
+        tri_q = act_q[:, None].expand(-1, ls).reshape(-1)
+        in_range = tri_idx < n_faces
+        tri_idx = tri_idx[in_range]
+        tri_q = tri_q[in_range]
+        t_bd2 = box_d2(qq[tri_q], s_lo[tri_idx], s_hi[tri_idx])
+        tri_keep = t_bd2 <= b_d2[tri_q] * (1.0 + eps) + 1e-12
+        tri_idx = tri_idx[tri_keep]
+        tri_q = tri_q[tri_keep]
+        if tri_idx.numel() == 0:
+            continue
+
         best_d2_m = torch.full((m,), math.inf, dtype=dtype)
         best_dim_m = torch.full((m,), 3, dtype=torch.int64)
         best_fid_m = torch.full((m,), n_faces, dtype=torch.int64)
         best_cp_m = torch.full((m, 3), math.nan, dtype=dtype)
         best_cf_m = torch.full((m,), FEATURE_MISS, dtype=torch.int64)
 
-        for lo_l in range(0, act_q.numel(), leaf_chunk):
-            aq = act_q[lo_l : lo_l + leaf_chunk]
-            leaves = act_n[lo_l : lo_l + leaf_chunk] - bvh.pow2
-            t_idx = leaves[:, None] * ls + slot
-            valid = t_idx < n_faces
-            t_idx_c = t_idx.clamp(max=n_faces - 1)
-            cp, cf = _closest_on_triangle(
-                sa[t_idx_c], sb[t_idx_c], sc[t_idx_c], sdeg[t_idx_c], qq[aq][:, None, :]
-            )
-            diff = qq[aq][:, None, :] - cp
+        for lo_t in range(0, tri_idx.numel(), pair_chunk):
+            aq = tri_q[lo_t : lo_t + pair_chunk]
+            ti = tri_idx[lo_t : lo_t + pair_chunk]
+            cp, cf = _closest_on_triangle(sa[ti], sb[ti], sc[ti], sdeg[ti], qq[aq])
+            diff = qq[aq] - cp
             d2 = _dot(diff, diff).clamp(max=torch.finfo(dtype).max)
-            d2 = torch.where(valid & ~d2.isnan(), d2, math.inf)
-            fids = bvh.order[t_idx_c]
+            d2 = torch.where(d2.isnan(), math.inf, d2)
 
-            dim = torch.where(cf >= FEATURE_VERTEX0, 0, torch.where(cf >= FEATURE_EDGE0, 1, 2))
-            cand = d2 == d2.min(1, keepdim=True).values
-            dim_c = torch.where(cand, dim, 3)
-            cand &= dim_c == dim_c.min(1, keepdim=True).values
-            best_col = torch.where(cand, fids, n_faces).argmin(dim=1)
-            row_idx = torch.arange(aq.numel())
-            l_d2 = d2[row_idx, best_col]
-            l_dim = dim[row_idx, best_col]
-            l_fid = fids[row_idx, best_col]
-            l_cp = cp[row_idx, best_col]
-            l_cf = cf[row_idx, best_col].long()
-
-            # Merge chunk winners into per-query running best (d2, dim, face_id).
+            # Filter immediately to only the minimum-distance hits before tie-breaking.
             q_min_d2 = best_d2_m.clone()
-            q_min_d2.scatter_reduce_(0, aq, l_d2, reduce="amin")
-            is_min_d2 = l_d2 == q_min_d2[aq]
+            q_min_d2.scatter_reduce_(0, aq, d2, reduce="amin")
+            is_min = d2 == q_min_d2[aq]
+            if not bool(is_min.any()):
+                continue
+            aq_w = aq[is_min]
+            d2_w = d2[is_min]
+            cp_w = cp[is_min]
+            cf_w = cf[is_min].long()
+            fid_w = bvh.order[ti[is_min]]
+            dim_w = torch.where(
+                cf_w >= FEATURE_VERTEX0, 0, torch.where(cf_w >= FEATURE_EDGE0, 1, 2)
+            )
+
             improved_d2 = q_min_d2 < best_d2_m
             q_min_dim = torch.where(improved_d2, 3, best_dim_m)
-            q_min_dim.scatter_reduce_(0, aq, torch.where(is_min_d2, l_dim, 3), reduce="amin")
-            is_min_dim = is_min_d2 & (l_dim == q_min_dim[aq])
+            q_min_dim.scatter_reduce_(0, aq_w, dim_w, reduce="amin")
+            is_dim = dim_w == q_min_dim[aq_w]
             improved_dim = improved_d2 | (q_min_dim < best_dim_m)
             q_min_fid = torch.where(improved_dim, n_faces, best_fid_m)
-            q_min_fid.scatter_reduce_(0, aq, torch.where(is_min_dim, l_fid, n_faces), reduce="amin")
-            win = is_min_dim & (l_fid == q_min_fid[aq])
-            win_q = aq[win]
-            best_d2_m[win_q] = l_d2[win]
-            best_dim_m[win_q] = l_dim[win]
-            best_fid_m[win_q] = l_fid[win]
-            best_cp_m[win_q] = l_cp[win]
-            best_cf_m[win_q] = l_cf[win]
+            q_min_fid.scatter_reduce_(0, aq_w, torch.where(is_dim, fid_w, n_faces), reduce="amin")
+            win = is_dim & (fid_w == q_min_fid[aq_w])
+            win_q = aq_w[win]
+            best_d2_m[win_q] = d2_w[win]
+            best_dim_m[win_q] = dim_w[win]
+            best_fid_m[win_q] = fid_w[win]
+            best_cp_m[win_q] = cp_w[win]
+            best_cf_m[win_q] = cf_w[win]
 
         g_rows = q_rows[qs:qe]
         point[g_rows] = best_cp_m

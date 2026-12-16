@@ -82,5 +82,5 @@ def test_sdf_cpu_bvh_matches_brute_force():
     finally:
         _sdf_native._CPU_BVH_MIN_FACES = orig
 
-    for a, b in zip(res_bvh, res_bf):
+    for a, b in zip(res_bvh, res_bf, strict=True):
         np.testing.assert_array_equal(a.numpy(), b.numpy())
