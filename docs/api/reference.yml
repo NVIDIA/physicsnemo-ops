@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Settings for the API reference pages (docs/fern/scripts/build_reference.py).
+# This repo owns this file. Copier creates it once and never changes it.
+# Paths are relative to the repository root.
+
+# Packages to read. griffe reads the source and imports nothing.
+packages:
+  - physicsnemo_ops
+
+# Where the package source lives (for a src/ layout, use [src]).
+search_paths: [src]
+
+# Extra griffe extensions, for example docs/griffe_extensions.py:MyExtension
+extensions: []
+
+# Pages in docs/api that are not rendered, for example [drafts.md]
+skip: []
+
+# Links from API pages to pages outside docs/api, for example
+#   ../install.md: /get-started/install
+page_routes: {}
+
+# Defaults for every ::: directive, with mkdocstrings option names, for example
+#   members_order: alphabetical
+#   show_if_no_docstring: true
+options: {}

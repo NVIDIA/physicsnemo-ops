@@ -1,0 +1,18 @@
+---
+title: "kNN Point-Cloud Layers"
+description: "Build exact 3D k-nearest neighbor message-passing and interpolation layers in PyTorch and JAX."
+---
+
+Exact 3D `knn(points, queries, k)` returns `(indices, distances)` of shape `(*batch, n_queries, k)` for arbitrary batched or unbatched `float32` point clouds. Because every query always has exactly `k` neighbors, `knn` produces static shapes that compose cleanly with `torch.compile`, `jax.jit`, `vmap`, and autograd.
+
+## PyTorch: Compiled kNN Message-Passing Layer
+
+This module finds the `k` nearest neighbors of every point, gathers neighbor features and relative geometry, computes edge messages in a single `fused_mlp`, aggregates them with `scatter`, and updates node states with a fused residual `rms_norm` — all wrapped in `torch.compile` with full backward support:
+
+<Code src="../../../tests/docs/snippets/example_knn_layer_torch.py" lines="16-999" title="KnnMessagePassingLayer (PyTorch)" />
+
+## JAX: Batched `jit` + `vmap` + `grad` Inverse-Distance Interpolation
+
+In JAX, `knn` composes with `jax.vmap` over batches of point clouds, `jax.jit` for XLA compilation, and `jax.grad` through the gathered features. Here is an inverse-distance-weighted interpolator from reference points onto query points:
+
+<Code src="../../../tests/docs/snippets/example_knn_jax.py" lines="16-999" title="knn_inverse_distance_interp (JAX)" />

@@ -1,0 +1,79 @@
+---
+title: "Dispatch, Precision, and Determinism"
+description: "Control implementation dispatch with PNO_IMPL, fp32 matmul precision, and bitwise determinism."
+---
+
+## How Implementation Dispatch Works
+
+An op in PhysicsNeMo Ops can have multiple implementations that all satisfy the same numerical contract:
+
+1. **`backend`** (highest priority) — compiled CUDA kernels from the optional `physicsnemo-ops-backend` wheel, when installed.
+2. **`triton`** (middle priority) — pure-Python Triton GPU kernels (used on CUDA for ops such as `knn` and `radius_search` in the PyTorch frontend).
+3. **`native`** (fallback) — plain framework code (`torch`, `jax.numpy`) that runs on both CPU and GPU.
+
+For each call, the dispatcher checks each registered implementation's `supports` predicate using **static facts only** (device, dtype, shapes, installed packages, environment variables — never inspecting tensor values or synchronizing the GPU) and runs the highest-priority implementation that supports the call.
+
+### Overriding Dispatch with `PNO_IMPL`
+
+You can override implementation selection at any time via the `PNO_IMPL` environment variable. It is read dynamically on every call and accepts a comma-separated list of directives:
+
+| Directive | Meaning | Example |
+| --- | --- | --- |
+| `<name>` | Prefer this implementation first in every op that has it | `PNO_IMPL=native` |
+| `-<name>` | Exclude this implementation globally | `PNO_IMPL=-backend` |
+| `<op>=<name>` | Force one specific implementation for `<op>` (raises `NoImplementation` if unsupported; never falls back) | `PNO_IMPL=knn=triton` |
+
+Common patterns:
+
+```bash
+# Ignore an installed compiled backend everywhere (compare against native/Triton):
+PNO_IMPL=-backend python train.py
+
+# Force native PyTorch for knn while keeping default dispatch for everything else:
+PNO_IMPL=knn=native python train.py
+```
+
+## Controlling FP32 Matmul Precision
+
+Attention ops (`attn_sdpa`, `attn_lse_reduce`, `attn_apply`, `slice_attn_softmax_reduce`) accept a `precision` keyword argument for `float32` inputs:
+
+- `"tf32"` (default) — TF32 tensor-core precision for `float32` matmuls.
+- `"tf32x3"` — three-pass TF32 splitting for `float32`-class accuracy on tensor cores.
+- `"ieee"` — full IEEE-754 `float32` precision.
+
+`allow_tf32=False` is also accepted as a shorthand alias. In the PyTorch frontend, the composite fallbacks honor the requested precision without mutating PyTorch's process-global TF32 flags (`torch.backends.cuda.matmul.allow_tf32`).
+
+For `fused_mlp`, pass `allow_tf32=True` (default) or `allow_tf32=False` to control TF32 usage on `float32` inputs.
+
+## Bitwise Determinism
+
+By default, ops choose their fastest algorithm. For ops whose fastest GPU algorithm uses non-deterministic floating-point atomics — notably `scatter` with `reduce="sum"` or `"mean"` on floating-point data, and the backward pass of `gather_rows` — you can opt into fixed-order, bitwise-reproducible algorithms at fixed shapes.
+
+Enable deterministic mode programmatically or via environment variable:
+
+<Tabs>
+
+<Tab title="Python API">
+
+```python
+import physicsnemo_ops
+
+physicsnemo_ops.use_deterministic_algorithms(True)
+assert physicsnemo_ops.are_deterministic_algorithms_enabled()
+```
+
+</Tab>
+
+<Tab title="Environment variable">
+
+```bash
+PNO_DETERMINISTIC=1 python train.py
+```
+
+</Tab>
+
+</Tabs>
+
+- **PyTorch**: `physicsnemo_ops.torch` also honors `torch.use_deterministic_algorithms(True)` automatically, so enabling PyTorch's global determinism switch enables deterministic PhysicsNeMo Ops as well.
+- **JAX**: The determinism flag is read when tracing (`jax.jit`), so set it before compiling the function.
+- **Zero-overhead ops**: Ops that are already bitwise reproducible at no extra cost ignore the flag.

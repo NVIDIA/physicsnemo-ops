@@ -1,0 +1,3 @@
+# Used by fern/scripts/build_reference.py to read API docs from source.
+griffelib==2.3.0
+pyyaml==6.0.3

@@ -1,0 +1,32 @@
+---
+title: "Radius Search Message Passing"
+description: "Build a radius-graph GNN layer with radius_search, fused_mlp, scatter, and residual rms_norm."
+---
+
+`radius_search(points, queries, radius, max_neighbors)` finds up to `max_neighbors` reference points within `radius` of each query, returning `(indices, counts)` where unused neighbor slots are filled with `-1`.
+
+## PyTorch: Radius-Graph Message-Passing Layer
+
+This layer builds a local neighborhood graph with `radius_search`, filters valid edges (`nbr_idx >= 0`), evaluates edge messages in a single `fused_mlp` call, aggregates onto target nodes with `scatter`, and applies a fused residual `rms_norm`:
+
+<Code src="../../../tests/docs/snippets/example_radius_search_gnn.py" lines="16-999" title="RadiusMessagePassingLayer (PyTorch)" />
+
+<Tip>
+If you want to run a `radius_search` pipeline under `torch.vmap` and `torch.compile` without data-dependent boolean indexing (`nbr_idx[valid]`), keep static shapes by clamping `-1` indices to `0` and masking invalid slots with `(nbr_idx >= 0)`. See the PyTorch composition tab in the [Quickstart](/get-started/quickstart) for a tested `torch.compile(torch.vmap(...))` example.
+</Tip>
+
+## Static-Graph Optimization with `index_plan`
+
+When your neighborhood graph is fixed across multiple message-passing layers or time-integration steps, build an `IndexPlan` once from `dst` and reuse it in `gather_rows` and `scatter`:
+
+```python
+from physicsnemo_ops.torch import gather_rows, index_plan, scatter
+
+plan = index_plan(dst, num_rows=n_nodes)
+
+# Reuse across every layer and rollout step:
+node_messages = scatter(edge_features, dst, num_rows=n_nodes, plan=plan, reduce="sum")
+gathered = gather_rows(node_features, dst, plan=plan)
+```
+
+If your edges are already sorted by destination node with CSR `offsets`, use `segment_csr(edge_features, offsets, reduce="mean")` and `gather_csr(node_features, offsets)` directly — no sorting or index plan is needed.

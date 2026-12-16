@@ -1,0 +1,77 @@
+---
+title: "Install PhysicsNeMo Ops"
+description: "Install PhysicsNeMo Ops with PyTorch, JAX, or CuPy support."
+---
+
+## Prerequisites
+
+- **Python**: 3.12 or later
+- **OS**: Linux (GPU and CPU) or macOS (CPU)
+- **GPU (optional)**: NVIDIA GPU with CUDA 13 for GPU execution
+
+`physicsnemo-ops` itself is pure Python and requires no C++ or CUDA compiler to install. Framework packages are installed via optional extras:
+
+- `[torch]` — PyTorch `>= 2.13`
+- `[jax]` — JAX `>= 0.11` (with `jax[cuda13]` on Linux)
+- `[cupy]` — CuPy `cupy-cuda13x>=14`
+
+<Note>
+Without the optional `physicsnemo-ops-backend` wheel installed, the generic `physicsnemo_ops.cuda` frontend routes its ops through the PyTorch frontend over DLPack, so PyTorch must also be installed in that environment.
+</Note>
+
+## Installation Methods
+
+Install PhysicsNeMo Ops from GitHub with the extra for your framework, or clone the repository for local development.
+
+<Tabs>
+
+<Tab title="pip">
+
+```bash
+# PyTorch frontend (replace [torch] with [jax] or [cupy] as needed):
+pip install "physicsnemo-ops[torch] @ git+https://github.com/NVIDIA/physicsnemo-ops.git"
+```
+
+</Tab>
+
+<Tab title="uv">
+
+```bash
+# PyTorch frontend (replace [torch] with [jax] or [cupy] as needed):
+uv add "physicsnemo-ops[torch] @ git+https://github.com/NVIDIA/physicsnemo-ops.git"
+```
+
+</Tab>
+
+<Tab title="From source">
+
+```bash
+git clone https://github.com/NVIDIA/physicsnemo-ops.git
+cd physicsnemo-ops
+uv sync
+```
+
+</Tab>
+
+</Tabs>
+
+## Verification
+
+Verify that Python can import `physicsnemo_ops` and your chosen frontend:
+
+```python
+import physicsnemo_ops
+from physicsnemo_ops.torch import scatter
+
+print("physicsnemo-ops version:", physicsnemo_ops.__version__)
+```
+
+If you cloned from source, you can run the test suite (skipping slow large-cloud cases) with:
+
+```bash
+uv run pytest -m "not slow"
+```
+
+## Next Steps
+
+Run a first example across PyTorch, JAX, and CuPy in the [Quickstart](/get-started/quickstart).

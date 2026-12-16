@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Managed by the PhysicsNeMo docs template. Pull updates with `copier update`.
+name: Docs preview
+
+# A maintainer adds the docs-preview label to a pull request to check it and
+# build a preview: for pull requests from forks, which docs.yml can't preview,
+# and for pull requests that don't change docs/, such as docstring changes.
+#
+# pull_request_target gives the job this repo's secrets, and the job runs the
+# pull request's code, so add the label only after reading the changes. The
+# job removes the label, so new commits need another review.
+on:
+  pull_request_target:
+    types: [labeled, closed]
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: github.event.action == 'labeled' && github.event.label.name == 'docs-preview'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: docs-preview-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Remove the label
+        run: gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/docs-preview" > /dev/null
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          # The commit the maintainer reviewed, even if the branch moves on.
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0  # Fern builds past releases from their tags
+      - uses: ./.github/actions/setup-docs
+      - run: make -C docs setup check
+      - run: bash docs/fern/scripts/preview.sh
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          FERN_TOKEN: ${{ secrets.DOCS_FERN_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+
+  # Deletes the pull request's preview, using this repo's main branch only.
+  cleanup:
+    if: github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-docs
+      - run: bash docs/fern/scripts/preview.sh delete
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          FERN_TOKEN: ${{ secrets.DOCS_FERN_TOKEN }}
+          GH_TOKEN: ${{ github.token }}

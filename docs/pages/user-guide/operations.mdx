@@ -1,0 +1,94 @@
+---
+title: "Supported Operations"
+description: "Fundamental op families in PhysicsNeMo Ops and their shared contracts."
+---
+
+Every public op in PhysicsNeMo Ops is defined once in a framework-free contract (`OpDef`) specifying valid input ranks, dtypes, output shapes, and error checks. All three frontends (`physicsnemo_ops.torch`, `physicsnemo_ops.jax`, and `physicsnemo_ops.cuda`) expose the same function names and semantics.
+
+## 1. Scatter and Segment Reductions
+
+Irregular graph, mesh, and particle networks frequently map edge or particle attributes onto target nodes or cells. PhysicsNeMo Ops provides both unsorted (`scatter`) and CSR-sorted (`segment_csr`) reductions, matching familiar `torch_scatter` conventions:
+
+| Op | Purpose | Key options |
+| --- | --- | --- |
+| `scatter(values, index, num_rows, init=None, plan=None, *, reduce="sum")` | Reduce rows of `values` that share an index | `reduce`: `"sum"`, `"mean"`, `"min"`, `"max"`; optional `init` and reusable `plan` |
+| `index_plan(index, num_rows)` | Pre-sort an index once into an `IndexPlan` for repeated `scatter` / `gather_rows` calls | Reuse across steps on static meshes/graphs |
+| `gather_rows(values, index, plan=None)` | Gather rows `out[e] = values[index[e]]` | Optional `plan` accelerates the scatter-style backward pass |
+| `segment_csr(values, offsets, *, reduce="sum", ddof=0, return_indices=False)` | Reduce contiguous row ranges defined by CSR `offsets` | `reduce`: `"sum"`, `"mean"`, `"var"`, `"min"`, `"max"`; `ddof` for `"var"`; `return_indices` for argmin/argmax |
+| `gather_csr(values, offsets, num_rows=None)` | Broadcast each segment's row back to every element in that CSR segment | Inverse broadcasting companion to `segment_csr` |
+
+**Dtypes**: `sum` supports `float16`, `bfloat16`, `float32`, `float64`, `int32`, `int64`; `mean` and `var` support floating-point types; `min` and `max` support `float32`, `float64`, `int32`, `int64`. Indices use `int32` or `int64`.
+
+<Tip>
+When a mesh or graph topology is fixed across forward passes, build an `IndexPlan` once with `plan = index_plan(index, num_rows)` and pass `plan=plan` into `scatter` and `gather_rows` to avoid re-sorting on every call.
+</Tip>
+
+## 2. Row Utilities
+
+Preprocessing unstructured meshes often requires deduplicating edge or face tuples and mapping queries back to canonical IDs:
+
+| Op | Purpose | Key options |
+| --- | --- | --- |
+| `unique_rows(rows, index_bound, *, sorted=True, return_inverse=False, return_counts=False, trim=False)` | Deduplicate 2D rows of bounded non-negative integers (`0 <= v < index_bound`) | `sorted`, `return_inverse`, `return_counts`, `trim` |
+| `lookup_rows(reference, queries, index_bound, *, canonicalize=False)` | Look up each query row's index in `reference` (or `-1` if absent) | `canonicalize=True` sorts entries within each row before matching (useful for undirected edges/faces) |
+
+## 3. Spatial Neighbors
+
+Exact 3D neighbor queries over batched or unbatched `float32` point clouds (`(*batch, n_points, 3)`):
+
+| Op | Purpose | Returns |
+| --- | --- | --- |
+| `knn(points, queries, k)` | Exact `k` nearest reference points for every query point | `(indices, distances)` of shape `(*batch, n_queries, k)` |
+| `radius_search(points, queries, radius, max_neighbors, *, sample="points")` | Up to `max_neighbors` reference points within `radius` of every query | `(indices, counts)` where unused slots are `-1` |
+
+For `radius_search`, `sample="points"` (default) finds points within `radius` of each query; `sample="volume"` is also supported for uniform volume sampling modes. On CUDA without the compiled backend, both `knn` and `radius_search` in PyTorch dispatch to built-in Triton kernels.
+
+## 4. Attention and Slice Attention
+
+Standard self-attention scales quadratically ($O(N^2)$) with the number of mesh nodes or points, which is prohibitive for large 3D physics domains ($N \sim 10^4\text{--}10^6$). PhysicsNeMo Ops provides composable linear-complexity attention primitives used in architectures like Transolver (Physics Attention) and FLARE:
+
+| Op | Tensor layout | Purpose |
+| --- | --- | --- |
+| `attn_sdpa(q, k, v, *, scale=None, return_lse=False, precision=None)` | `(B, H, Nq, D)` and `(B, H, Nkv, D)` | Unmasked scaled dot-product attention (e.g., among a moderate number of slice tokens) |
+| `attn_lse_reduce(q, k, v, *, scale=None, return_lse=False, precision=None)` | `(B, H, S, D)` over `(B, H, N, D)` | Pools $N$ point tokens into $S \ll N$ learned query tokens |
+| `attn_apply(kq, keys, values, *, scale=None, key_bias=None, precision=None)` | `kq: (B, N, H, D)`, `keys/values: (B, H, S, D)` | Each of the $N$ point tokens attends over $S$ keys and reads back attended values |
+| `slice_attn_softmax_reduce(logits, fx, bias=None, *, scale=None, return_weights=False, precision=None)` | `logits: (B, N, H, S)`, `fx: (B, N, H, D)` | Softmax-weighted slice pooling from precomputed slice logits |
+| `slice_attn_flash_encode(x_mid, fx_mid, w_slice, bias, inv_tau, *, high_precision=True)` | `x_mid, fx_mid: (B, N, H, D)` | Fused slice projection, temperature scaling, softmax, and pooling into `(feature_sum, weight_sum)` |
+
+Two reference compositions ship inside `physicsnemo_ops.<frontend>.attention`:
+- `physics_attention.slice_attention` — Transolver's slice $\rightarrow$ attend $\rightarrow$ deslice block (`slice_attn_flash_encode` $\rightarrow$ `attn_sdpa` $\rightarrow$ `attn_apply`).
+- `flare_attention.flare_attention` — FLARE's pool $\rightarrow$ read-back block (`attn_lse_reduce` $\rightarrow$ `attn_apply`).
+
+See the [PyTorch API Reference](/api-reference/torch) for the full signatures of these reference compositions.
+
+## 5. Layers and Epilogues
+
+Point-wise MLPs and pre-norm residual blocks make up a large fraction of neural operators, GNN edge/node updates, and physics transformers. Running each `Linear`, activation, scale, residual add, cast, and normalization as a separate kernel repeatedly reads and writes full activation tensors to device memory — and when a GEMM or norm dispatches to a compiled backend, a graph compiler sees an opaque node and cannot fuse neighboring elementwise ops after the fact.
+
+PhysicsNeMo Ops addresses this by fusing multi-layer MLP stacks, trailing elementwise epilogues, and pre-norm residual additions directly into the op contracts:
+
+| Op | Computation | Key options |
+| --- | --- | --- |
+| `fused_mlp(x, weights, biases=None, *, activation="silu", last_activation=False, negative_slope=0.01, allow_tf32=True, scale=None, residual=None, out_dtype=None)` | Multi-layer `Linear -> act` stack over `x (..., in_features)` using `nn.Linear`-layout weights `(out_l, in_l)`, with optional trailing epilogue (`* scale + residual` and cast) | Per-layer `biases` (any entry may be `None`); `last_activation`; `allow_tf32`; leading dims fold into the row axis |
+| `layer_norm(x, weight=None, bias=None, *, eps=1e-5, residual=None, return_residual=False)` | Pre-norm residual block: `h = x + residual`, then last-axis LayerNorm `(h - mean(h)) / sqrt(var(h) + eps) * weight + bias` | `return_residual=True` returns `(out, h)` to feed the next skip connection without recomputing `x + residual` |
+| `rms_norm(x, weight=None, *, eps=1e-5, residual=None, return_residual=False)` | Pre-norm residual block: `h = x + residual`, then last-axis RMSNorm `h * rstd * weight` | `return_residual=True` returns `(out, h)` |
+| `epilogue(y, *, bias=None, activation="identity", residual=None, scale=None, out_dtype=None, negative_slope=0.01)` | Standalone fused elementwise tail `(act(y * scale + bias) + residual).to(out_dtype)`; every term is optional | Single rounding pass for 16-bit inputs/outputs; differentiable to any order in `y`, `bias`, and `residual` |
+
+**Supported activations** (`fused_mlp` and `epilogue`): `"identity"` (`"none"`, `"linear"`), `"relu"`, `"leaky_relu"` (with `negative_slope`), `"silu"` (`"swish"`), `"gelu"` (`"gelu_erf"`), `"gelu_tanh"`, `"sigmoid"`, and `"tanh"`.
+
+**Autograd, autocast, and compilation**:
+- `layer_norm`, `rms_norm`, and `epilogue` are differentiable to any order in every tensor argument and handle PyTorch `autocast` mixed dtypes automatically.
+- `fused_mlp` supports `vmap`, `torch.compile`, and `autocast`, with a differentiable composite fallback when the backend is not active.
+- Under `torch.compile`, native implementations of `layer_norm`, `rms_norm`, and `epilogue` inline so TorchInductor fuses them with surrounding ops.
+
+## 6. Geometry (Signed Distance Fields)
+
+Exact signed distance queries from arbitrary 3D query points to a triangle mesh:
+
+| Op | Purpose | Key options |
+| --- | --- | --- |
+| `sdf_build(vertices, faces)` | Build a reusable `SdfStructure` from triangle mesh `vertices (V, 3)` and `faces (F, 3)` | Build once per static geometry |
+| `sdf_query(structure, points, *, max_dist=inf, sign="pseudo_normal", accuracy=2.0, threshold=0.5, return_feature=False)` | Query signed distances, closest points, and closest face indices for `points (..., 3)` | `sign`: `"pseudo_normal"`, `"winding_number"`, or `"none"` (unsigned); `accuracy` and `threshold` tune winding-number sign determination |
+| `signed_distance_field(vertices, faces, points, ...)` | One-shot convenience wrapper (`sdf_build` followed by `sdf_query`) | Best when the mesh changes every call |
+
+Use `sign="pseudo_normal"` for watertight oriented meshes, `sign="winding_number"` for meshes with small cracks or non-manifold artifacts, and `sign="none"` when you only need unsigned surface distance.

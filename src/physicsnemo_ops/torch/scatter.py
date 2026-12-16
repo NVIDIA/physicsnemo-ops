@@ -177,8 +177,9 @@ def gather_rows(
     GATHER_ROWS.validate(spec(values), spec(index), *plan_specs)
     _check_range("gather_rows", index, values.shape[0])
     if not deterministic():
-        rows: torch.Tensor = values[index]
-        return rows
+        # index_select's backward (index_add_) avoids index_backward's atomic contention
+        # on spatially local mesh/point-cloud indices.
+        return values.index_select(0, index)
     if plan is None:
         plan = index_plan(index, values.shape[0])
     out: torch.Tensor = _gather_rows_op(values, index, plan.perm, plan.offsets)

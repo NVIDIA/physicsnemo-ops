@@ -1,0 +1,15 @@
+---
+title: "PhysicsNeMo Ops Examples"
+description: "Complete layer implementations and workflows built with kNN and radius search in PhysicsNeMo Ops."
+---
+
+These recipes show how to build complete spatial-neighborhood layers with `knn` and `radius_search`, composed with `gather_rows`, `fused_mlp`, `scatter`, and residual `rms_norm`. Every code block is sourced directly from the repo's test suite (`tests/docs/snippets/`) so it stays verified on CPU and CUDA.
+
+<CardGroup cols={2}>
+  <Card title="kNN Point-Cloud Layers" icon="fa-solid fa-diagram-project" href="/examples/knn-point-cloud">
+    Build a compiled PyTorch kNN message-passing layer and a JAX jit + vmap + grad inverse-distance kNN interpolator.
+  </Card>
+  <Card title="Radius Search Message Passing" icon="fa-solid fa-circle-nodes" href="/examples/radius-search-gnn">
+    Build a radius-graph GNN layer with radius_search, fused_mlp, scatter, residual rms_norm, and static-graph index_plan reuse.
+  </Card>
+</CardGroup>
