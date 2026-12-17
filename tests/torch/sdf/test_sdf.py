@@ -497,8 +497,6 @@ def test_sync_free(sign):
     """Build + query and the one-shot must not synchronize with the host."""
     v, f = meshes.uv_sphere(20, 40)
     vt, ft = _t(v, "cuda"), _t(f, "cuda")
-    if not _backend_serves(vt, ft):
-        pytest.skip("the native implementation synchronizes with the host")
     q = torch.rand(8192, 3, device="cuda") * 3 - 1.5
     signed_distance_field(vt, ft, q, sign=sign)  # warm-up (allocator, lazy init)
     torch.cuda.synchronize()
@@ -935,3 +933,69 @@ def test_boundary_edges_counted_in_flags(device):
     fs = np.arange(vs.shape[0], dtype=np.int32).reshape(-1, 3)
     unwelded = sdf_build(_t(vs, device), _t(fs, device))
     assert unwelded.flags[2].item() == 3 * fs.shape[0]
+
+
+@pytest.mark.torch
+@pytest.mark.gpu
+class TestSdfTriton:
+    """Direct parity between the Triton grid kernel and the native torch reference."""
+
+    @staticmethod
+    def _run_both(vertices, faces, points, *, max_dist=math.inf, sign_mode=1):
+        from physicsnemo_ops.torch import _sdf_native, _triton
+
+        if not _triton.available():
+            pytest.skip("Triton unavailable")
+        from physicsnemo_ops.torch._triton import sdf as triton_sdf
+
+        tri = triton_sdf.query(points, vertices, faces, max_dist, sign_mode)
+        ref = _sdf_native.query(points, vertices, faces, max_dist, sign_mode, 0.5)
+        return tri, ref
+
+    @pytest.mark.parametrize("sign_mode", [0, 1])
+    def test_l_prism_and_far_outside_parity(self, sign_mode):
+        v, f = meshes.l_prism()
+        vt, ft = _t(v, "cuda"), _t(f, "cuda")
+        rng = np.random.default_rng(7)
+        near = rng.uniform(-2.0, 2.0, size=(512, 3)).astype(np.float32)
+        far = rng.uniform(10.0, 25.0, size=(128, 3)).astype(np.float32)
+        q = _t(np.concatenate([near, far], axis=0), "cuda")
+
+        (s_t, c_t, f_t, feat_t), (s_r, c_r, f_r, feat_r) = self._run_both(
+            vt, ft, q, sign_mode=sign_mode
+        )
+        torch.testing.assert_close(s_t, s_r, atol=1e-5, rtol=1e-5, equal_nan=True)
+        torch.testing.assert_close(c_t, c_r, atol=1e-5, rtol=1e-5, equal_nan=True)
+        assert torch.equal(f_t, f_r)
+        assert torch.equal(feat_t, feat_r)
+
+    def test_max_dist_misses_match_native(self):
+        v, f = meshes.uv_sphere(12, 24)
+        vt, ft = _t(v, "cuda"), _t(f, "cuda")
+        q = torch.rand(1024, 3, device="cuda") * 4.0 - 2.0
+
+        (s_t, c_t, f_t, _feat_t), (s_r, c_r, f_r, _feat_r) = self._run_both(
+            vt, ft, q, max_dist=0.25, sign_mode=1
+        )
+        assert (f_t == -1).any()
+        assert torch.equal(f_t == -1, f_r == -1)
+        torch.testing.assert_close(s_t, s_r, atol=1e-5, rtol=1e-5, equal_nan=True)
+        torch.testing.assert_close(c_t, c_r, atol=1e-5, rtol=1e-5, equal_nan=True)
+
+    def test_empty_queries_and_faces(self):
+        from physicsnemo_ops.torch import _triton
+
+        if not _triton.available():
+            pytest.skip("Triton unavailable")
+        from physicsnemo_ops.torch._triton import sdf as triton_sdf
+
+        v, f = _tetra("cuda")
+        empty_q = torch.empty((0, 3), dtype=torch.float32, device="cuda")
+        tri, ref = self._run_both(v, f, empty_q, sign_mode=1)
+        for a, b in zip(tri, ref, strict=True):
+            assert a.shape == b.shape and a.dtype == b.dtype
+
+        empty_f = torch.empty((0, 3), dtype=torch.int32, device="cuda")
+        q = torch.rand(8, 3, device="cuda")
+        tri = triton_sdf.query(q, v, empty_f, math.inf, 1)
+        assert (tri[2] == -1).all() and torch.isnan(tri[0]).all()
