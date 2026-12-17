@@ -388,7 +388,9 @@ def _closest_on_triangle(a, b, c, degenerate, p):
         feature = torch.where(mask, code, feature)
         in_region |= mask
     fallback = degenerate | (~in_region & ~(total > 0))
-    if bool(fallback.any()):
+    # Skip the degenerate-edge pass on CPU when no face needs it; on CUDA,
+    # avoid a host sync from ``.any()``.
+    if p.is_cuda or bool(fallback.any()):
         seg_point, _, seg_feature = _closest_on_degenerate(a, b, c, p)
         point = torch.where(fallback[..., None], seg_point, point)
         feature = torch.where(fallback, seg_feature, feature)
