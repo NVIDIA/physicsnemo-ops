@@ -228,9 +228,9 @@ def _validate_csr(points: ArraySpec, queries: ArraySpec, radius: float) -> None:
     Parameters
     ----------
     points : ArraySpec
-        Reference points, shape ``(N, 3)`` or ``(B, N, 3)``.
+        Reference points, shape ``(N, D)`` or ``(B, N, D)``.
     queries : ArraySpec
-        Query points, shape ``(Q, 3)`` or ``(B, Q, 3)``.
+        Query points, shape ``(Q, D)`` or ``(B, Q, D)``.
     radius : float
         Positive finite search radius.
 
@@ -253,7 +253,7 @@ def _abstract_eval_csr(
     Parameters
     ----------
     queries_shape : tuple of int
-        Query point-cloud shape, ``(Q, 3)`` or ``(B, Q, 3)``.
+        Query point-cloud shape, ``(Q, D)`` or ``(B, Q, D)``.
     num_edges : int, optional
         Total hit count ``E`` when known, or ``-1`` for data-dependent.
 
@@ -311,8 +311,8 @@ RADIUS_SEARCH_CSR = register(
         abstract_eval=_abstract_eval_csr,
         validate=_validate_csr,
         notes=(
-            "Unbounded three-dimensional radius search in CSR layout: "
-            "radius_search_csr(points[(B,) N, 3] f32, queries[(B,) Q, 3] f32, radius) "
+            "Unbounded radius search in CSR layout: "
+            "radius_search_csr(points[(B,) N, D] f32, queries[(B,) Q, D] f32, radius) "
             "-> (indices[E] i32, offsets[B * Q + 1] i32). "
             "Query (b, q) owns indices[offsets[b * Q + q] : offsets[b * Q + q + 1]], "
             "with flat point indices b * N + p. Allocates indices after counting, "

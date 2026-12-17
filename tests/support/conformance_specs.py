@@ -461,6 +461,8 @@ def _radius_csr_cases(device: str) -> list[Case]:
         Case("dense", (pts, qry, 0.25)),
         Case("batched", (*batched, 0.2)),
         Case("empty-cloud", (pts[:0], qry, 0.2)),
+        Case("2d", (torch.rand(700, 2, generator=g), torch.rand(90, 2, generator=g), 0.1)),
+        Case("5d", (torch.rand(400, 5, generator=g), torch.rand(60, 5, generator=g), 0.5)),
     ]
     return [
         Case(c.id, tuple(a.to(device) if isinstance(a, torch.Tensor) else a for a in c.args))

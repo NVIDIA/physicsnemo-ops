@@ -317,9 +317,9 @@ def search_csr(
     Parameters
     ----------
     points : torch.Tensor
-        Contiguous ``(B, N, 3)`` float32.
+        Contiguous ``(B, N, D)`` float32.
     queries : torch.Tensor
-        Contiguous ``(B, Q, 3)`` float32.
+        Contiguous ``(B, Q, D)`` float32.
     radius : float
         Positive finite radius.
 
@@ -344,11 +344,16 @@ def search_csr(
         pts = points[b]
         for start in range(0, num_queries, chunk):
             q_chunk = queries[b, start : start + chunk]
-            dx = pts[None, :, 0] - q_chunk[:, None, 0]
-            dy = pts[None, :, 1] - q_chunk[:, None, 1]
-            dz = pts[None, :, 2] - q_chunk[:, None, 2]
-            d2 = dx * dx + dy * dy + dz * dz
-            hits = torch.isfinite(d2) & (d2 <= radius_sq)
+            if pts.shape[1] == 3:
+                dx = pts[None, :, 0] - q_chunk[:, None, 0]
+                dy = pts[None, :, 1] - q_chunk[:, None, 1]
+                dz = pts[None, :, 2] - q_chunk[:, None, 2]
+                d2 = dx * dx + dy * dy + dz * dz
+            else:
+                d2 = torch.cdist(
+                    q_chunk, pts, p=2.0, compute_mode="donot_use_mm_for_euclid_dist"
+                ).square()
+            hits = d2 <= radius_sq  # NaN never hits
             row_slice = slice(b * num_queries + start, b * num_queries + start + q_chunk.shape[0])
             counts[row_slice] = hits.sum(dim=1, dtype=torch.int32)
             col_idx = torch.nonzero(hits, as_tuple=False)[:, 1].to(torch.int32)

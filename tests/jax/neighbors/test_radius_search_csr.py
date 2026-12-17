@@ -38,6 +38,17 @@ class TestRadiusSearchCsrJax:
         idx, off = radius_search_csr(jnp.asarray(pts), jnp.asarray(qry), 0.2)
         assert_csr_matches_reference(pts, qry, np.asarray(idx), np.asarray(off), 0.2)
 
+    def test_two_dimensions(self):
+        import jax.numpy as jnp
+
+        from physicsnemo_ops.jax import radius_search_csr
+
+        rng = np.random.default_rng(33)
+        pts = rng.random((500, 2), dtype=np.float32)
+        qry = rng.random((70, 2), dtype=np.float32)
+        idx, off = radius_search_csr(jnp.asarray(pts), jnp.asarray(qry), 0.1)
+        assert_csr_matches_reference(pts, qry, np.asarray(idx), np.asarray(off), 0.1)
+
     def test_empty(self):
         import jax.numpy as jnp
 

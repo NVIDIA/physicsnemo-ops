@@ -143,10 +143,10 @@ def radius_search_csr(
     Parameters
     ----------
     points : array-like (CUDA)
-        Reference points, shape ``(N, 3)`` or ``(B, N, 3)`` float32; any object
+        Reference points, shape ``(N, D)`` or ``(B, N, D)`` float32; any object
         exposing ``__cuda_array_interface__`` or ``__dlpack__``.
     queries : array-like (CUDA)
-        Query points, shape ``(Q, 3)`` or ``(B, Q, 3)`` float32, matching batch
+        Query points, shape ``(Q, D)`` or ``(B, Q, D)`` float32, matching batch
         structure.
     radius : float
         Positive finite search radius. Boundary points are included.

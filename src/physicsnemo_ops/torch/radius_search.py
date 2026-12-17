@@ -398,7 +398,7 @@ def _validate_and_normalize_csr(
     radius: float,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """
-    Validate against ``RADIUS_SEARCH_CSR`` and normalize to ``[B, N, 3]`` / ``[B, Q, 3]``.
+    Validate against ``RADIUS_SEARCH_CSR`` and normalize to ``[B, N, D]`` / ``[B, Q, D]``.
 
     Parameters
     ----------
@@ -412,9 +412,9 @@ def _validate_and_normalize_csr(
     Returns
     -------
     points : torch.Tensor
-        Contiguous ``(B, N, 3)`` reference points.
+        Contiguous ``(B, N, D)`` reference points.
     queries : torch.Tensor
-        Contiguous ``(B, Q, 3)`` query points.
+        Contiguous ``(B, Q, D)`` query points.
     """
     RADIUS_SEARCH_CSR.validate(spec(points), spec(queries), radius)
     if points.ndim == 2:
@@ -432,19 +432,20 @@ def _backend_csr_supports(points: torch.Tensor, queries: torch.Tensor, radius: f
     Parameters
     ----------
     points : torch.Tensor
-        ``(B, N, 3)`` float32.
+        ``(B, N, D)`` float32.
     queries : torch.Tensor
-        ``(B, Q, 3)`` float32.
+        ``(B, Q, D)`` float32.
     radius : float
         Search radius.
 
     Returns
     -------
     bool
-        True when the backend is enabled and exports ``radius_search_csr_count``.
+        True for ``D <= 3`` when the backend is enabled and exports
+        ``radius_search_csr_count``.
     """
-    del points, queries, radius
-    if not _backend.enabled():
+    del queries, radius
+    if not _backend.enabled() or points.shape[-1] > 3:
         return False
     mod = _backend._load()
     return mod is not None and hasattr(mod, "radius_search_csr_count")
@@ -460,9 +461,9 @@ def _backend_csr_impl(
     Parameters
     ----------
     points : torch.Tensor
-        Contiguous ``(B, N, 3)`` float32.
+        Contiguous ``(B, N, D)`` float32.
     queries : torch.Tensor
-        Contiguous ``(B, Q, 3)`` float32.
+        Contiguous ``(B, Q, D)`` float32.
     radius : float
         Positive finite search radius.
 
@@ -473,6 +474,7 @@ def _backend_csr_impl(
     offsets : torch.Tensor
         ``(B * Q + 1,)`` int32 CSR offsets.
     """
+    points, queries = _pad_to_3d(points, queries)
     batch, num_points, num_queries = points.shape[0], points.shape[1], queries.shape[1]
     device = points.device
     offsets = torch.empty(batch * num_queries + 1, dtype=torch.int32, device=device)
@@ -548,18 +550,18 @@ def _triton_csr_supports(points: torch.Tensor, queries: torch.Tensor, radius: fl
     Parameters
     ----------
     points : torch.Tensor
-        ``(B, N, 3)`` float32.
+        ``(B, N, D)`` float32.
     queries : torch.Tensor
-        ``(B, Q, 3)`` float32.
+        ``(B, Q, D)`` float32.
     radius : float
         Search radius.
 
     Returns
     -------
     bool
-        On CUDA, with Triton available.
+        On CUDA with ``D <= 3``, with Triton available.
     """
-    return points.is_cuda and _triton.available()
+    return points.is_cuda and points.shape[-1] <= 3 and _triton.available()
 
 
 @radius_search_csr_impls.register(
@@ -574,9 +576,9 @@ def _triton_csr_impl(
     Parameters
     ----------
     points : torch.Tensor
-        Contiguous ``(B, N, 3)`` float32 on CUDA.
+        Contiguous ``(B, N, D)`` float32 on CUDA.
     queries : torch.Tensor
-        Contiguous ``(B, Q, 3)`` float32 on CUDA.
+        Contiguous ``(B, Q, D)`` float32 on CUDA.
     radius : float
         Search radius.
 
@@ -589,6 +591,7 @@ def _triton_csr_impl(
     """
     from ._triton import radius_search as triton_rs
 
+    points, queries = _pad_to_3d(points, queries)
     return triton_rs.radius_search_csr(points, queries, radius)
 
 
@@ -602,9 +605,9 @@ def _native_csr_impl(
     Parameters
     ----------
     points : torch.Tensor
-        Contiguous ``(B, N, 3)`` float32.
+        Contiguous ``(B, N, D)`` float32.
     queries : torch.Tensor
-        Contiguous ``(B, Q, 3)`` float32.
+        Contiguous ``(B, Q, D)`` float32.
     radius : float
         Search radius.
 
@@ -627,9 +630,9 @@ def _run_csr(
     Parameters
     ----------
     points : torch.Tensor
-        Reference points, ``(N, 3)`` or ``(B, N, 3)`` float32.
+        Reference points, ``(N, D)`` or ``(B, N, D)`` float32.
     queries : torch.Tensor
-        Query points, ``(Q, 3)`` or ``(B, Q, 3)`` float32.
+        Query points, ``(Q, D)`` or ``(B, Q, D)`` float32.
     radius : float
         Positive finite search radius.
 
@@ -696,8 +699,8 @@ def _(
 
 
 def radius_search_csr(
-    points: Float[torch.Tensor, "*batch n_points 3"],
-    queries: Float[torch.Tensor, "*batch n_queries 3"],
+    points: Float[torch.Tensor, "*batch n_points dim"],
+    queries: Float[torch.Tensor, "*batch n_queries dim"],
     radius: float,
 ) -> tuple[Int[torch.Tensor, " n_edges"], Int[torch.Tensor, " n_queries_plus_1"]]:
     """
@@ -705,9 +708,9 @@ def radius_search_csr(
 
     Parameters
     ----------
-    points : Float[torch.Tensor, "*batch n_points 3"]
-        Reference point cloud, float32, shape ``(N, 3)`` or ``(B, N, 3)``.
-    queries : Float[torch.Tensor, "*batch n_queries 3"]
+    points : Float[torch.Tensor, "*batch n_points dim"]
+        Reference point cloud, float32, shape ``(N, D)`` or ``(B, N, D)``.
+    queries : Float[torch.Tensor, "*batch n_queries dim"]
         Query point cloud, float32, matching batch structure and device.
     radius : float
         Positive finite radius. Points exactly on the boundary are included.

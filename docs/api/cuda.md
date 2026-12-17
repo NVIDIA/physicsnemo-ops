@@ -27,6 +27,8 @@ Zero-copy, non-differentiable operations over CuPy arrays and any object exposin
 
 ::: physicsnemo_ops.cuda.radius_search
 
+::: physicsnemo_ops.cuda.radius_search_csr
+
 ## Attention and Slice Attention
 
 ::: physicsnemo_ops.cuda.attn_sdpa

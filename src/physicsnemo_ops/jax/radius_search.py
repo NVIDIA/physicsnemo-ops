@@ -333,8 +333,8 @@ def radius_search(
 
 
 def radius_search_csr(
-    points: Float[jax.Array, "*batch n_points 3"],
-    queries: Float[jax.Array, "*batch n_queries 3"],
+    points: Float[jax.Array, "*batch n_points dim"],
+    queries: Float[jax.Array, "*batch n_queries dim"],
     radius: float,
 ) -> tuple[Int[jax.Array, " n_edges"], Int[jax.Array, " n_queries_plus_1"]]:
     """
@@ -342,9 +342,9 @@ def radius_search_csr(
 
     Parameters
     ----------
-    points : Float[jax.Array, "*batch n_points 3"]
-        Reference point cloud, float32, shape ``(N, 3)`` or ``(B, N, 3)``.
-    queries : Float[jax.Array, "*batch n_queries 3"]
+    points : Float[jax.Array, "*batch n_points dim"]
+        Reference point cloud, float32, shape ``(N, D)`` or ``(B, N, D)``.
+    queries : Float[jax.Array, "*batch n_queries dim"]
         Query point cloud, float32, matching batch structure.
     radius : float
         Positive finite radius. Boundary points are included.
@@ -383,11 +383,11 @@ def radius_search_csr(
         p = pts[b]
         for start in range(0, num_queries, chunk):
             q_chunk = qry[b, start : start + chunk]
-            dx = p[None, :, 0] - q_chunk[:, None, 0]
-            dy = p[None, :, 1] - q_chunk[:, None, 1]
-            dz = p[None, :, 2] - q_chunk[:, None, 2]
-            d2 = dx * dx + dy * dy + dz * dz
-            hits = jnp.isfinite(d2) & (d2 <= radius_sq)
+            diff = p[None, :, :] - q_chunk[:, None, :]
+            d2 = diff[..., 0] * diff[..., 0]
+            for axis in range(1, p.shape[1]):
+                d2 = d2 + diff[..., axis] * diff[..., axis]
+            hits = d2 <= radius_sq  # NaN never hits
             count_parts.append(jnp.sum(hits, axis=1, dtype=jnp.int32))
             _, cols = jnp.nonzero(hits)
             cols = cols.astype(jnp.int32)
