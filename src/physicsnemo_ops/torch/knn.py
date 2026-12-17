@@ -305,6 +305,158 @@ def _triton_impl(
     return indices, dists
 
 
+def _knn_cloud_cpu_grid(
+    points: torch.Tensor, queries: torch.Tensor, k: int
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Vectorized CPU expanding-ring uniform-grid exact kNN for one cloud.
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        ``(N, 3)`` float32 on CPU.
+    queries : torch.Tensor
+        ``(Q, 3)`` float32 on CPU.
+    k : int
+        Neighbor count, ``>= 1``.
+
+    Returns
+    -------
+    indices : torch.Tensor
+        ``(Q, k)`` int32, exact ``(d2, index)`` order with ``-1`` padding.
+    dists : torch.Tensor
+        ``(Q, k)`` float32 squared distances with ``+inf`` padding.
+    """
+    from ._cpu_grid import build_point_grid, expand_cells
+
+    q_n = queries.shape[0]
+    indices = torch.full((q_n, k), -1, dtype=torch.int32)
+    dists = torch.full((q_n, k), float("inf"), dtype=torch.float32)
+    grid = build_point_grid(points, target_per_cell=max(k, 8))
+    if grid is None:
+        return indices, dists
+
+    n_finite = grid.order.shape[0]
+    found = min(k, n_finite)
+    q_finite = torch.isfinite(queries).all(1)
+    inside = q_finite & ((queries >= grid.origin) & (queries <= grid.hi)).all(1)
+
+    # Queries outside the bounding box fall back to chunked brute force.
+    outside_rows = torch.nonzero(q_finite & ~inside, as_tuple=False).squeeze(1)
+    if outside_rows.numel() > 0:
+        out_i, out_d = _brute_force_native(
+            points[None], queries[outside_rows][None].contiguous(), k
+        )
+        indices[outside_rows] = out_i[0]
+        dists[outside_rows] = out_d[0]
+
+    in_rows = torch.nonzero(inside, as_tuple=False).squeeze(1)
+    if in_rows.numel() == 0:
+        return indices, dists
+
+    nx, ny, nz = grid.dims
+    num_cells = nx * ny * nz
+    in_q = queries[in_rows]
+    q_ijk = ((in_q - grid.origin) / grid.cell).floor().long()
+    q_ijk = torch.minimum(q_ijk, torch.tensor(grid.dims, dtype=torch.long) - 1).clamp(min=0)
+
+    best_d2 = torch.full((in_rows.numel(), found), float("inf"), dtype=torch.float32)
+    best_id = torch.full((in_rows.numel(), found), 0x7FFFFFFF, dtype=torch.int64)
+    active = torch.arange(in_rows.numel())
+
+    for r in range(max(grid.dims)):
+        if active.numel() == 0:
+            break
+        ax = torch.arange(-r, r + 1)
+        shell = torch.cartesian_prod(ax, ax, ax)
+        if r > 0:
+            shell = shell[shell.abs().amax(dim=1) == r]
+        m = active.numel()
+        nb = q_ijk[active][:, None, :] + shell[None, :, :]
+        in_b = (
+            (nb[..., 0] >= 0)
+            & (nb[..., 0] < nx)
+            & (nb[..., 1] >= 0)
+            & (nb[..., 1] < ny)
+            & (nb[..., 2] >= 0)
+            & (nb[..., 2] < nz)
+        )
+        nb_c = nb.clamp(min=0)
+        nb_cid = ((nb_c[..., 0] * ny + nb_c[..., 1]) * nz + nb_c[..., 2]).clamp(max=num_cells - 1)
+        rep_lq, rep_p = expand_cells(grid.cell_start, nb_cid, in_b)
+        if rep_lq.numel() > 0:
+            pts_c = grid.sorted_points[rep_p]
+            qry_c = in_q[active[rep_lq]]
+            dx = pts_c[:, 0] - qry_c[:, 0]
+            dy = pts_c[:, 1] - qry_c[:, 1]
+            dz = pts_c[:, 2] - qry_c[:, 2]
+            cand_d2 = dx * dx + dy * dy + dz * dz
+            cand_id = grid.order[rep_p]
+
+            q_cnt = torch.bincount(rep_lq, minlength=m)
+            max_c = int(q_cnt.max())
+            q_st = q_cnt.cumsum(0) - q_cnt
+            lpos = torch.arange(rep_lq.numel()) - q_st.repeat_interleave(q_cnt)
+
+            pad_d2 = torch.full((m, found + max_c), float("inf"), dtype=torch.float32)
+            pad_id = torch.full((m, found + max_c), 0x7FFFFFFF, dtype=torch.int64)
+            pad_d2[:, :found] = best_d2[active]
+            pad_id[:, :found] = best_id[active]
+            pad_d2[rep_lq, found + lpos] = cand_d2
+            pad_id[rep_lq, found + lpos] = cand_id
+
+            # Exact (d2, orig_index) tie-breaking via packed 64-bit keys.
+            key = (pad_d2.view(torch.int32).to(torch.int64) << 32) | pad_id
+            top_key = torch.topk(key, found, dim=1, largest=False, sorted=True).values
+            best_id[active] = top_key & 0xFFFFFFFF
+            best_d2[active] = (top_key >> 32).to(torch.int32).view(torch.float32)
+
+        reach2 = (r * grid.cell) ** 2 * 0.99999
+        active = active[best_d2[active, -1] >= reach2]
+
+    indices[in_rows, :found] = torch.where(torch.isinf(best_d2), -1, best_id).to(torch.int32)
+    dists[in_rows, :found] = best_d2
+    return indices, dists
+
+
+def _brute_force_native(
+    points: torch.Tensor, queries: torch.Tensor, k: int
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Chunked brute-force exact kNN (used on small clouds and CUDA fallback).
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        Contiguous ``(B, N, 3)`` float32.
+    queries : torch.Tensor
+        Contiguous ``(B, Q, 3)`` float32.
+    k : int
+        Neighbor count.
+
+    Returns
+    -------
+    indices : torch.Tensor
+        ``(B, Q, k)`` int32.
+    dists : torch.Tensor
+        ``(B, Q, k)`` float32 squared distances.
+    """
+    b, n, q = points.shape[0], points.shape[1], queries.shape[1]
+    indices = torch.full((b, q, k), -1, dtype=torch.int32, device=points.device)
+    dists = torch.full((b, q, k), float("inf"), dtype=torch.float32, device=points.device)
+    found = min(k, n)
+    if found == 0 or b == 0:
+        return indices, dists
+    rows = max(1, _CHUNK_ELEMENTS // (b * n))
+    for start in range(0, q, rows):
+        chunk = slice(start, start + rows)
+        idx, d2 = _k_smallest(_squared_distances(queries[:, chunk], points), found)
+        idx = torch.where(torch.isinf(d2), -1, idx)
+        indices[:, chunk, :found] = idx.to(torch.int32)
+        dists[:, chunk, :found] = d2
+    return indices, dists
+
+
 # Not inline: its query-chunk loop depends on the sizes, so the compiler would
 # re-trace per shape; a forward-only search gains nothing from fusion anyway.
 @knn_impls.register("native", priority=10)
@@ -312,7 +464,7 @@ def _native_impl(
     points: torch.Tensor, queries: torch.Tensor, k: int
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """
-    Search exactly by chunked brute force (N * Q time, bounded memory).
+    Search exactly: vectorized uniform grid on large CPU clouds, else brute force.
 
     Squared distances ``dx*dx + dy*dy + dz*dz`` with ``d = p - q``,
     ascending, ties broken by the lower point index, non-finite points
@@ -336,20 +488,13 @@ def _native_impl(
         ``(B, Q, k)`` float32 squared distances.
     """
     b, n, q = points.shape[0], points.shape[1], queries.shape[1]
-    indices = torch.full((b, q, k), -1, dtype=torch.int32, device=points.device)
-    dists = torch.full((b, q, k), float("inf"), dtype=torch.float32, device=points.device)
-    found = min(k, n)
-    if found == 0 or b == 0:
+    if not points.is_cuda and n > _BRUTE_FORCE_POINTS and b > 0 and q > 0:
+        indices = torch.full((b, q, k), -1, dtype=torch.int32)
+        dists = torch.full((b, q, k), float("inf"), dtype=torch.float32)
+        for c in range(b):
+            indices[c], dists[c] = _knn_cloud_cpu_grid(points[c], queries[c], k)
         return indices, dists
-    rows = max(1, _CHUNK_ELEMENTS // (b * n))
-    for start in range(0, q, rows):
-        chunk = slice(start, start + rows)
-        idx, d2 = _k_smallest(_squared_distances(queries[:, chunk], points), found)
-        # Slots that only found unmatchable points stay padding.
-        idx = torch.where(torch.isinf(d2), -1, idx)
-        indices[:, chunk, :found] = idx.to(torch.int32)
-        dists[:, chunk, :found] = d2
-    return indices, dists
+    return _brute_force_native(points, queries, k)
 
 
 def _run(points: torch.Tensor, queries: torch.Tensor, k: int) -> tuple[torch.Tensor, torch.Tensor]:

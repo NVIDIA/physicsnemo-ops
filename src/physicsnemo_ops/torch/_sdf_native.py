@@ -388,9 +388,12 @@ def _closest_on_triangle(a, b, c, degenerate, p):
         feature = torch.where(mask, code, feature)
         in_region |= mask
     fallback = degenerate | (~in_region & ~(total > 0))
-    seg_point, _, seg_feature = _closest_on_degenerate(a, b, c, p)
-    point = torch.where(fallback[..., None], seg_point, point)
-    feature = torch.where(fallback, seg_feature, feature)
+    # Skip the degenerate-edge pass on CPU when no face needs it; on CUDA,
+    # avoid a host sync from ``.any()``.
+    if p.is_cuda or bool(fallback.any()):
+        seg_point, _, seg_feature = _closest_on_degenerate(a, b, c, p)
+        point = torch.where(fallback[..., None], seg_point, point)
+        feature = torch.where(fallback, seg_feature, feature)
     return point, feature
 
 
@@ -415,6 +418,177 @@ def _solid_angle(a, b, c, p):
     num = _dot(qa, _cross(qb - qa, qc - qa))
     den = 1.0 + _dot(qa, qb) + _dot(qa, qc) + _dot(qb, qc)
     return torch.where(zero | (num == 0), 0.0, 2.0 * torch.atan2(num, den))
+
+
+_CPU_BVH_MIN_FACES = 4096
+
+
+def _closest_via_bvh_cpu(
+    points: torch.Tensor,
+    a: torch.Tensor,
+    b: torch.Tensor,
+    c: torch.Tensor,
+    degenerate: torch.Tensor,
+    max_d2: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """
+    Find exact closest point, face, and feature on CPU via a vectorized LBVH.
+
+    Preserves the exact lexicographic ``(d2, feature_dim, face_id)`` ordering
+    of the brute-force path.
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        ``[Q, 3]`` CPU query points.
+    a, b, c : torch.Tensor
+        ``[T, 3]`` triangle vertices.
+    degenerate : torch.Tensor
+        ``[T]`` bool degenerate-triangle mask.
+    max_d2 : torch.Tensor
+        Scalar squared miss threshold.
+
+    Returns
+    -------
+    tuple of torch.Tensor
+        ``(point[Q, 3], feat[Q] i64, face[Q] i64, hit[Q] bool)``.
+    """
+    from ._cpu_grid import box_d2, build_lbvh
+
+    q = points.shape[0]
+    n_faces = a.shape[0]
+    dtype = points.dtype
+    point = torch.full((q, 3), math.nan, dtype=dtype)
+    feat = torch.full((q,), FEATURE_MISS, dtype=torch.int64)
+    face = torch.zeros(q, dtype=torch.int64)
+    hit = torch.zeros(q, dtype=torch.bool)
+    if q == 0 or n_faces == 0:
+        return point, feat, face, hit
+
+    t_lo = torch.minimum(torch.minimum(a, b), c)
+    t_hi = torch.maximum(torch.maximum(a, b), c)
+    centroids = (a + b + c) / 3.0
+    bvh = build_lbvh(t_lo, t_hi, centroids, leaf_size=8)
+    ls = bvh.leaf_size
+    sa, sb, sc, sdeg = a[bvh.order], b[bvh.order], c[bvh.order], degenerate[bvh.order]
+    s_lo, s_hi = t_lo[bvh.order], t_hi[bvh.order]
+    slot = torch.arange(ls)[None, :]
+
+    q_finite = torch.isfinite(points).all(1)
+    q_rows = torch.nonzero(q_finite, as_tuple=False).squeeze(1)
+    if q_rows.numel() == 0:
+        return point, feat, face, hit
+
+    qf = points[q_rows]
+    # Pass 1: beam-width-4 nearest-box descent with fast vertex bound -> tight upper bound.
+    nodes = torch.ones((qf.shape[0], 1), dtype=torch.long)
+    for _ in range(bvh.depth):
+        cand = torch.cat([nodes * 2, nodes * 2 + 1], dim=1)
+        cd2 = box_d2(qf[:, None, :], bvh.tree_lo[cand], bvh.tree_hi[cand])
+        keep_w = min(4, cand.shape[1])
+        top_pos = torch.topk(cd2, keep_w, dim=1, largest=False).indices
+        nodes = cand.gather(1, top_pos)
+    leaf_ids = nodes - bvh.pow2
+    t_idx = (leaf_ids[:, :, None] * ls + slot[None, :, :]).reshape(qf.shape[0], -1)
+    valid = t_idx < n_faces
+    t_idx_c = t_idx.clamp(max=n_faces - 1)
+    va = qf[:, None, :] - sa[t_idx_c]
+    vb = qf[:, None, :] - sb[t_idx_c]
+    vc = qf[:, None, :] - sc[t_idx_c]
+    v_d2 = torch.minimum(torch.minimum(_dot(va, va), _dot(vb, vb)), _dot(vc, vc))
+    v_d2 = torch.where(valid & ~v_d2.isnan(), v_d2, math.inf)
+    bound = torch.minimum(v_d2.amin(dim=1), max_d2)
+
+    # Pass 2: pruned level-by-level traversal + per-triangle AABB pre-filter.
+    q_chunk = 8192
+    pair_chunk = _PAIRS
+    eps = 1e-5 if dtype == torch.float32 else 1e-11
+    for qs in range(0, qf.shape[0], q_chunk):
+        qe = min(qf.shape[0], qs + q_chunk)
+        m = qe - qs
+        qq = qf[qs:qe]
+        b_d2 = bound[qs:qe]
+        act_q = torch.arange(m)
+        act_n = torch.ones(m, dtype=torch.long)
+        for _ in range(bvh.depth):
+            c_left = act_n * 2
+            c_right = c_left + 1
+            cand_q = torch.cat([act_q, act_q])
+            cand_n = torch.cat([c_left, c_right])
+            bd2 = box_d2(qq[cand_q], bvh.tree_lo[cand_n], bvh.tree_hi[cand_n])
+            keep = bd2 <= b_d2[cand_q] * (1.0 + eps) + 1e-12
+            act_q = cand_q[keep]
+            act_n = cand_n[keep]
+            if act_q.numel() == 0:
+                break
+        if act_q.numel() == 0:
+            continue
+
+        # Expand leaves into flat (q, sorted_tri) pairs and filter by per-triangle AABB.
+        leaves = act_n - bvh.pow2
+        tri_idx = (leaves[:, None] * ls + slot).reshape(-1)
+        tri_q = act_q[:, None].expand(-1, ls).reshape(-1)
+        in_range = tri_idx < n_faces
+        tri_idx = tri_idx[in_range]
+        tri_q = tri_q[in_range]
+        t_bd2 = box_d2(qq[tri_q], s_lo[tri_idx], s_hi[tri_idx])
+        tri_keep = t_bd2 <= b_d2[tri_q] * (1.0 + eps) + 1e-12
+        tri_idx = tri_idx[tri_keep]
+        tri_q = tri_q[tri_keep]
+        if tri_idx.numel() == 0:
+            continue
+
+        best_d2_m = torch.full((m,), math.inf, dtype=dtype)
+        best_dim_m = torch.full((m,), 3, dtype=torch.int64)
+        best_fid_m = torch.full((m,), n_faces, dtype=torch.int64)
+        best_cp_m = torch.full((m, 3), math.nan, dtype=dtype)
+        best_cf_m = torch.full((m,), FEATURE_MISS, dtype=torch.int64)
+
+        for lo_t in range(0, tri_idx.numel(), pair_chunk):
+            aq = tri_q[lo_t : lo_t + pair_chunk]
+            ti = tri_idx[lo_t : lo_t + pair_chunk]
+            cp, cf = _closest_on_triangle(sa[ti], sb[ti], sc[ti], sdeg[ti], qq[aq])
+            diff = qq[aq] - cp
+            d2 = _dot(diff, diff).clamp(max=torch.finfo(dtype).max)
+            d2 = torch.where(d2.isnan(), math.inf, d2)
+
+            # Filter immediately to only the minimum-distance hits before tie-breaking.
+            q_min_d2 = best_d2_m.clone()
+            q_min_d2.scatter_reduce_(0, aq, d2, reduce="amin")
+            is_min = d2 == q_min_d2[aq]
+            if not bool(is_min.any()):
+                continue
+            aq_w = aq[is_min]
+            d2_w = d2[is_min]
+            cp_w = cp[is_min]
+            cf_w = cf[is_min].long()
+            fid_w = bvh.order[ti[is_min]]
+            dim_w = torch.where(
+                cf_w >= FEATURE_VERTEX0, 0, torch.where(cf_w >= FEATURE_EDGE0, 1, 2)
+            )
+
+            improved_d2 = q_min_d2 < best_d2_m
+            q_min_dim = torch.where(improved_d2, 3, best_dim_m)
+            q_min_dim.scatter_reduce_(0, aq_w, dim_w, reduce="amin")
+            is_dim = dim_w == q_min_dim[aq_w]
+            improved_dim = improved_d2 | (q_min_dim < best_dim_m)
+            q_min_fid = torch.where(improved_dim, n_faces, best_fid_m)
+            q_min_fid.scatter_reduce_(0, aq_w, torch.where(is_dim, fid_w, n_faces), reduce="amin")
+            win = is_dim & (fid_w == q_min_fid[aq_w])
+            win_q = aq_w[win]
+            best_d2_m[win_q] = d2_w[win]
+            best_dim_m[win_q] = dim_w[win]
+            best_fid_m[win_q] = fid_w[win]
+            best_cp_m[win_q] = cp_w[win]
+            best_cf_m[win_q] = cf_w[win]
+
+        g_rows = q_rows[qs:qe]
+        point[g_rows] = best_cp_m
+        feat[g_rows] = best_cf_m
+        face[g_rows] = best_fid_m
+        hit[g_rows] = best_d2_m < max_d2
+
+    return point, feat, face, hit
 
 
 def query(
@@ -459,29 +633,34 @@ def query(
     hit = torch.zeros(q, dtype=torch.bool, device=device)
     omega = torch.zeros(q, dtype=dtype, device=device)
     face_ids = torch.arange(n_faces, device=device)
-    chunk = max(1, _PAIRS // max(1, n_faces))
-    for lo in range(0, q if n_faces else 0, chunk):
-        p = points[lo : lo + chunk]
-        rows = slice(lo, lo + p.shape[0])
-        cp, cf = _closest_on_triangle(a[None], b[None], c[None], degenerate[None], p[:, None, :])
-        diff = p[:, None, :] - cp
-        # A squared distance that overflows still hits under max_dist = inf.
-        d2 = _dot(diff, diff).clamp(max=torch.finfo(dtype).max)
-        d2 = torch.where(d2.isnan(), math.inf, d2)
-        dim = torch.where(cf >= FEATURE_VERTEX0, 0, torch.where(cf >= FEATURE_EDGE0, 1, 2))
-        # Lexicographic minimum of (d2, feature dimension, face id).
-        cand = d2 == d2.min(1, keepdim=True).values
-        dim = torch.where(cand, dim, 3)
-        cand &= dim == dim.min(1, keepdim=True).values
-        best = torch.where(cand, face_ids, n_faces).min(1).values
-        take = best[:, None, None].expand(-1, 1, 3)
-        point[rows] = cp.gather(1, take).squeeze(1)
-        feat[rows] = cf.gather(1, best[:, None]).squeeze(1).long()
-        face[rows] = best
-        hit[rows] = torch.isfinite(p).all(1) & (d2.gather(1, best[:, None]).squeeze(1) < max_d2)
-        if winding:
-            angle = _solid_angle(a[None], b[None], c[None], p[:, None, :])
-            omega[rows] = torch.where(degenerate[None], 0.0, angle).sum(1)
+    if not points.is_cuda and not winding and n_faces > _CPU_BVH_MIN_FACES:
+        point, feat, face, hit = _closest_via_bvh_cpu(points, a, b, c, degenerate, max_d2)
+    else:
+        chunk = max(1, _PAIRS // max(1, n_faces))
+        for lo in range(0, q if n_faces else 0, chunk):
+            p = points[lo : lo + chunk]
+            rows = slice(lo, lo + p.shape[0])
+            cp, cf = _closest_on_triangle(
+                a[None], b[None], c[None], degenerate[None], p[:, None, :]
+            )
+            diff = p[:, None, :] - cp
+            # A squared distance that overflows still hits under max_dist = inf.
+            d2 = _dot(diff, diff).clamp(max=torch.finfo(dtype).max)
+            d2 = torch.where(d2.isnan(), math.inf, d2)
+            dim = torch.where(cf >= FEATURE_VERTEX0, 0, torch.where(cf >= FEATURE_EDGE0, 1, 2))
+            # Lexicographic minimum of (d2, feature dimension, face id).
+            cand = d2 == d2.min(1, keepdim=True).values
+            dim = torch.where(cand, dim, 3)
+            cand &= dim == dim.min(1, keepdim=True).values
+            best = torch.where(cand, face_ids, n_faces).min(1).values
+            take = best[:, None, None].expand(-1, 1, 3)
+            point[rows] = cp.gather(1, take).squeeze(1)
+            feat[rows] = cf.gather(1, best[:, None]).squeeze(1).long()
+            face[rows] = best
+            hit[rows] = torch.isfinite(p).all(1) & (d2.gather(1, best[:, None]).squeeze(1) < max_d2)
+            if winding:
+                angle = _solid_angle(a[None], b[None], c[None], p[:, None, :])
+                omega[rows] = torch.where(degenerate[None], 0.0, angle).sum(1)
     face = torch.where(hit, face, 0)
     diff = points - point
     dist = _dot(diff, diff).sqrt()

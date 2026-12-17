@@ -35,6 +35,142 @@ CHUNK_PAIRS = 1 << 24
 
 _SAMPLE_VOLUME = 1
 _SEED = 0
+_CPU_GRID_MIN_POINTS = 2048
+_OFF9 = torch.cartesian_prod(torch.tensor([-1, 0, 1]), torch.tensor([-1, 0, 1]))
+
+
+def _search_cloud_cpu_grid(
+    points: torch.Tensor,
+    queries: torch.Tensor,
+    radius: float,
+    max_neighbors: int,
+    sample_mode: int,
+    generator: torch.Generator,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Vectorized CPU uniform-grid radius search for one cloud.
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        ``(N, 3)`` float32 on CPU.
+    queries : torch.Tensor
+        ``(Q, 3)`` float32 on CPU.
+    radius : float
+        Positive finite radius.
+    max_neighbors : int
+        Output capacity K.
+    sample_mode : int
+        0 (points) or 1 (volume).
+    generator : torch.Generator
+        RNG for saturated rows.
+
+    Returns
+    -------
+    indices : torch.Tensor
+        ``(Q, K)`` int32; entries past ``counts`` are 0.
+    counts : torch.Tensor
+        ``(Q,)`` int32, ``min(hits, K)``.
+    """
+    from ._cpu_grid import build_point_grid, expand_runs
+
+    q_total, k = queries.shape[0], max_neighbors
+    indices = torch.zeros(q_total, k, dtype=torch.int32)
+    counts = torch.zeros(q_total, dtype=torch.int32)
+    grid = build_point_grid(points, cell=float(radius))
+    if grid is None:
+        return indices, counts
+
+    nx, ny, nz = grid.dims
+    r = torch.tensor(radius, dtype=torch.float32)
+    r2 = r * r
+    q_chunk = 4096
+
+    for qs in range(0, q_total, q_chunk):
+        qe = min(q_total, qs + q_chunk)
+        qq = queries[qs:qe]
+        m = qe - qs
+        q_finite = torch.isfinite(qq).all(1)
+        q_safe = torch.where(q_finite[:, None], qq, grid.origin[None, :])
+        q_ijk = ((q_safe - grid.origin) / grid.cell).floor().long()
+
+        # Cells are z-fastest ((ix * ny + iy) * nz + iz), so the 3 z-neighbors
+        # of each (ix, iy) column form ONE contiguous run: 9 runs instead of 27.
+        ix = q_ijk[:, 0:1] + _OFF9[None, :, 0]
+        iy = q_ijk[:, 1:2] + _OFF9[None, :, 1]
+        z0 = (q_ijk[:, 2:3] - 1).clamp(min=0)
+        z1 = (q_ijk[:, 2:3] + 1).clamp(max=nz - 1)
+        valid_col = q_finite[:, None] & (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny) & (z0 <= z1)
+        col_base = (ix.clamp(0, nx - 1) * ny + iy.clamp(0, ny - 1)) * nz
+        starts = torch.where(valid_col, grid.cell_start[col_base + z0], 0)
+        ends = torch.where(valid_col, grid.cell_start[col_base + z1 + 1], 0)
+
+        rep_q, rep_p = expand_runs(starts, ends)
+        if rep_q.numel() == 0:
+            continue
+
+        pts_c = grid.sorted_points[rep_p]
+        qry_c = qq[rep_q]
+        dx = pts_c[:, 0] - qry_c[:, 0]
+        dy = pts_c[:, 1] - qry_c[:, 1]
+        dz = pts_c[:, 2] - qry_c[:, 2]
+        hit = dx * dx + dy * dy + dz * dz <= r2
+        if not bool(hit.any()):
+            continue
+
+        # rep_q is already sorted in ascending query order: no global argsort!
+        hit_q = rep_q[hit]
+        hit_p = grid.order[rep_p[hit]].to(torch.int32)
+        row_cnt = torch.bincount(hit_q, minlength=m)
+        counts[qs:qe] = row_cnt.clamp(max=k).to(torch.int32)
+        saturated = row_cnt > k
+
+        # Unsaturated rows: scatter directly into [0..count), then sort only K slots.
+        unsat_mask = ~saturated[hit_q]
+        if bool(unsat_mask.any()):
+            uq = hit_q[unsat_mask]
+            up = hit_p[unsat_mask]
+            u_cnt = torch.bincount(uq, minlength=m)
+            u_starts = u_cnt.cumsum(0) - u_cnt
+            u_pos = torch.arange(uq.numel()) - u_starts.repeat_interleave(u_cnt)
+            u_rows = torch.nonzero((row_cnt > 0) & ~saturated, as_tuple=False).squeeze(1)
+            row_buf = torch.full((m, k), 0x7FFFFFFF, dtype=torch.int32)
+            row_buf[uq, u_pos] = up
+            sorted_u = row_buf[u_rows].sort(dim=1).values
+            indices[qs + u_rows] = torch.where(sorted_u == 0x7FFFFFFF, 0, sorted_u)
+
+        # Saturated rows: Efraimidis-Spirakis sampling over hits only.
+        if bool(saturated.any()):
+            sat_rows = torch.nonzero(saturated, as_tuple=False).squeeze(1)
+            sat_mask = saturated[hit_q]
+            sq = hit_q[sat_mask]
+            sp = hit_p[sat_mask]
+            u = torch.rand(sq.numel(), generator=generator, dtype=torch.float32)
+            key = -torch.log1p(-u)
+            if sample_mode == _SAMPLE_VOLUME:
+                s_dx = dx[hit][sat_mask]
+                s_dy = dy[hit][sat_mask]
+                s_dz = dz[hit][sat_mask]
+                octant = (s_dx >= 0).long() * 4 + (s_dy >= 0).long() * 2 + (s_dz >= 0).long()
+                per_oct = torch.zeros(m, 8, dtype=torch.float32)
+                per_oct.index_put_((sq, octant), torch.ones_like(key), accumulate=True)
+                key = key * per_oct[sq, octant]
+
+            sat_remap = torch.full((m,), -1, dtype=torch.long)
+            sat_remap[sat_rows] = torch.arange(sat_rows.numel())
+            loc_q = sat_remap[sq]
+            s_cnt = row_cnt[sat_rows]
+            max_h = int(s_cnt.max())
+            s_starts = s_cnt.cumsum(0) - s_cnt
+            lpos = torch.arange(sq.numel()) - s_starts.repeat_interleave(s_cnt)
+            pad_key = torch.full((sat_rows.numel(), max_h), torch.inf, dtype=torch.float32)
+            pad_p = torch.zeros((sat_rows.numel(), max_h), dtype=torch.int32)
+            pad_key[loc_q, lpos] = key
+            pad_p[loc_q, lpos] = sp
+            _, top_pos = torch.topk(pad_key, k, dim=1, largest=False)
+            indices[qs + sat_rows] = pad_p.gather(1, top_pos).sort(1).values
+
+    return indices, counts
 
 
 def search_rows(
@@ -154,6 +290,12 @@ def radius_search(
     if batch == 0 or n == 0 or num_queries == 0:
         return indices, counts
     generator = torch.Generator(device=device).manual_seed(_SEED)
+    if not points.is_cuda and n > _CPU_GRID_MIN_POINTS:
+        for b in range(batch):
+            indices[b], counts[b] = _search_cloud_cpu_grid(
+                points[b], queries[b], radius, max_neighbors, sample_mode, generator
+            )
+        return indices, counts
     chunk = max(1, CHUNK_PAIRS // n)
     for b in range(batch):
         for start in range(0, num_queries, chunk):
