@@ -306,6 +306,35 @@ def radius_search(
     return indices, counts
 
 
+def total_hits(offsets: torch.Tensor) -> int:
+    """
+    Read the total hit count from CSR offsets, rejecting int32 overflow.
+
+    Every per-query count is below 2**31, so a prefix sum that wrapped shows
+    as a decrease somewhere in ``offsets``.
+
+    Parameters
+    ----------
+    offsets : torch.Tensor
+        ``(R + 1,)`` int32 CSR offsets.
+
+    Returns
+    -------
+    int
+        ``offsets[-1]`` (one host synchronization on CUDA).
+
+    Raises
+    ------
+    OverflowError
+        If the total does not fit in int32.
+    """
+    wrapped = (offsets[1:] < offsets[:-1]).any()
+    total = int(torch.where(wrapped, -1, offsets[-1]))
+    if total < 0:
+        raise OverflowError("radius_search_csr: more than 2**31 - 1 neighbors in total")
+    return total
+
+
 def search_csr(
     points: torch.Tensor,
     queries: torch.Tensor,
@@ -338,7 +367,7 @@ def search_csr(
 
     radius_sq = float(torch.tensor(radius, dtype=torch.float32) ** 2)
     chunk = max(1, CHUNK_PAIRS // n)
-    counts = torch.zeros(batch * num_queries, dtype=torch.int32, device=device)
+    counts: list[torch.Tensor] = []
     parts: list[torch.Tensor] = []
     for b in range(batch):
         pts = points[b]
@@ -354,12 +383,8 @@ def search_csr(
                     q_chunk, pts, p=2.0, compute_mode="donot_use_mm_for_euclid_dist"
                 ).square()
             hits = d2 <= radius_sq  # NaN never hits
-            row_slice = slice(b * num_queries + start, b * num_queries + start + q_chunk.shape[0])
-            counts[row_slice] = hits.sum(dim=1, dtype=torch.int32)
-            col_idx = torch.nonzero(hits, as_tuple=False)[:, 1].to(torch.int32)
-            if b > 0:
-                col_idx = col_idx + (b * n)
-            parts.append(col_idx)
-    torch.cumsum(counts, 0, out=offsets[1:])
-    indices = torch.cat(parts) if parts else torch.empty(0, dtype=torch.int32, device=device)
-    return indices, offsets
+            counts.append(hits.sum(dim=1, dtype=torch.int32))
+            parts.append((torch.nonzero(hits)[:, 1] + b * n).to(torch.int32))
+    torch.cumsum(torch.cat(counts), 0, out=offsets[1:])
+    total_hits(offsets)
+    return torch.cat(parts), offsets

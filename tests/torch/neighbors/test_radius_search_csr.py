@@ -58,6 +58,16 @@ class TestRadiusSearchCsrCpu:
         idx0, off0 = radius_search_csr(pts[:0], qry, 1.0)
         assert idx0.numel() == 0 and off0.tolist() == [0, 0, 0, 0]
 
+    def test_total_that_overflows_int32_is_rejected(self):
+        """An int32 prefix sum that wrapped shows as a decrease in the offsets."""
+        import torch
+        from physicsnemo_ops.torch._radius_search_native import total_hits
+
+        assert total_hits(torch.tensor([0, 3, 3, 7], dtype=torch.int32)) == 7
+        wrapped = torch.tensor([0, 2_000_000_000, -294_967_296, 5], dtype=torch.int32)
+        with pytest.raises(OverflowError, match="neighbors"):
+            total_hits(wrapped)
+
     def test_errors(self):
         import torch
         from physicsnemo_ops.torch import radius_search_csr

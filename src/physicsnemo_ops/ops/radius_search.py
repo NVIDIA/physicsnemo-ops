@@ -167,7 +167,7 @@ def _validate_inputs(
             f"{op_name}: points and queries must share the coordinate dim, got "
             f"{points.shape[-1]} and {queries.shape[-1]}"
         )
-    if points.dtype not in (DType.FLOAT32,):
+    if points.dtype != DType.FLOAT32:
         raise TypeError(f"{op_name}: points must be float32, got {dtype_name(points.dtype)}")
     if queries.dtype != points.dtype:
         raise TypeError(
@@ -245,7 +245,7 @@ def _validate_csr(points: ArraySpec, queries: ArraySpec, radius: float) -> None:
 
 
 def _abstract_eval_csr(
-    queries_shape: tuple[int, ...], num_edges: int = -1
+    queries_shape: tuple[int, ...],
 ) -> tuple[tuple[tuple[int, ...], DType], tuple[tuple[int, ...], DType]]:
     """
     Compute unbounded CSR radius-search output shapes and dtypes.
@@ -254,16 +254,15 @@ def _abstract_eval_csr(
     ----------
     queries_shape : tuple of int
         Query point-cloud shape, ``(Q, D)`` or ``(B, Q, D)``.
-    num_edges : int, optional
-        Total hit count ``E`` when known, or ``-1`` for data-dependent.
 
     Returns
     -------
     tuple
-        ``(((num_edges,), DType.INT32), ((B * Q + 1,), DType.INT32))``.
+        ``(((-1,), DType.INT32), ((B * Q + 1,), DType.INT32))``. The length
+        of ``indices`` depends on the data, marked as ``-1``.
     """
     batch, num_queries, _ = normalize_shape(queries_shape)
-    return ((num_edges,), DType.INT32), ((batch * num_queries + 1,), DType.INT32)
+    return ((-1,), DType.INT32), ((batch * num_queries + 1,), DType.INT32)
 
 
 def _workspace_bytes(batch_size: int, num_points: int, num_queries: int, device: int = -1) -> int:

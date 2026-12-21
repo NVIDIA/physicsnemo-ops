@@ -445,10 +445,11 @@ def _backend_csr_supports(points: torch.Tensor, queries: torch.Tensor, radius: f
         ``radius_search_csr_count``.
     """
     del queries, radius
-    if not _backend.enabled() or points.shape[-1] > 3:
-        return False
-    mod = _backend._load()
-    return mod is not None and hasattr(mod, "radius_search_csr_count")
+    return (
+        points.shape[-1] <= 3
+        and _backend.enabled()
+        and hasattr(_backend.module(), "radius_search_csr_count")
+    )
 
 
 @radius_search_csr_impls.register("backend", priority=30, supports=_backend_csr_supports)
@@ -475,70 +476,36 @@ def _backend_csr_impl(
         ``(B * Q + 1,)`` int32 CSR offsets.
     """
     points, queries = _pad_to_3d(points, queries)
-    batch, num_points, num_queries = points.shape[0], points.shape[1], queries.shape[1]
+    shape = (points.shape[0], points.shape[1], queries.shape[1])
     device = points.device
-    offsets = torch.empty(batch * num_queries + 1, dtype=torch.int32, device=device)
-    if not points.is_cuda:
-        _C.radius_search_csr_count_cpu(
-            offsets.data_ptr(),
-            points.data_ptr(),
-            queries.data_ptr(),
-            batch,
-            num_points,
-            num_queries,
-            radius,
+    if points.is_cuda:
+        count, fill = _C.radius_search_csr_count, _C.radius_search_csr_fill
+        workspace_bytes = _C.radius_search_csr_workspace_size(*shape, device.index)
+        # The count pass builds the grid here and the fill pass reads it.
+        workspace = torch.empty(workspace_bytes, dtype=torch.uint8, device=device)
+        launch: tuple[int, ...] = (
+            workspace.data_ptr() if workspace_bytes else 0,
+            workspace_bytes,
+            torch.cuda.current_stream(device).cuda_stream,
+            device.index,
         )
-        num_edges = int(offsets[-1].item())
-        indices = torch.empty(num_edges, dtype=torch.int32, device=device)
-        if num_edges > 0:
-            _C.radius_search_csr_fill_cpu(
-                indices.data_ptr(),
-                offsets.data_ptr(),
-                points.data_ptr(),
-                queries.data_ptr(),
-                batch,
-                num_points,
-                num_queries,
-                num_edges,
-                radius,
-            )
-        return indices, offsets
-
-    device_index = device.index
-    stream = torch.cuda.current_stream(device).cuda_stream
-    ws_bytes = _C.radius_search_csr_workspace_size(batch, num_points, num_queries, device_index)
-    workspace = torch.empty(ws_bytes, dtype=torch.uint8, device=device)
-    ws_ptr = workspace.data_ptr() if ws_bytes else 0
-    _C.radius_search_csr_count(
-        offsets.data_ptr(),
-        points.data_ptr(),
-        queries.data_ptr(),
-        batch,
-        num_points,
-        num_queries,
-        radius,
-        ws_ptr,
-        ws_bytes,
-        stream,
-        device_index,
-    )
-    num_edges = int(offsets[-1].item())
+    else:
+        count, fill = _C.radius_search_csr_count_cpu, _C.radius_search_csr_fill_cpu
+        launch = ()
+    offsets = torch.empty(shape[0] * shape[2] + 1, dtype=torch.int32, device=device)
+    count(offsets.data_ptr(), points.data_ptr(), queries.data_ptr(), *shape, radius, *launch)
+    num_edges = _native.total_hits(offsets)
     indices = torch.empty(num_edges, dtype=torch.int32, device=device)
-    if num_edges > 0:
-        _C.radius_search_csr_fill(
+    if num_edges:
+        fill(
             indices.data_ptr(),
             offsets.data_ptr(),
             points.data_ptr(),
             queries.data_ptr(),
-            batch,
-            num_points,
-            num_queries,
+            *shape,
             num_edges,
             radius,
-            ws_ptr,
-            ws_bytes,
-            stream,
-            device_index,
+            *launch,
         )
     return indices, offsets
 
@@ -644,7 +611,7 @@ def _run_csr(
         ``(B * Q + 1,)`` int32 CSR offsets.
     """
     pts, qry = _validate_and_normalize_csr(points, queries, radius)
-    out: tuple[torch.Tensor, torch.Tensor] = radius_search_csr_impls(pts, qry, float(radius))
+    out: tuple[torch.Tensor, torch.Tensor] = radius_search_csr_impls(pts, qry, radius)
     return out
 
 
@@ -729,9 +696,10 @@ def radius_search_csr(
     Neighbor order within each query's slice is unspecified. Allocating
     ``indices`` requires knowing the total hit count ``E``, which synchronizes
     the host once on CUDA. For a sync-free fixed-capacity search, use
-    :func:`radius_search`. Selection is discrete and non-differentiable.
+    :func:`radius_search`. ``E`` must fit in int32 (``OverflowError``
+    otherwise). Selection is discrete and non-differentiable.
     """
     return cast(
         tuple[torch.Tensor, torch.Tensor],
-        _radius_search_csr_op(points, queries, float(radius)),
+        _radius_search_csr_op(points, queries, radius),
     )
