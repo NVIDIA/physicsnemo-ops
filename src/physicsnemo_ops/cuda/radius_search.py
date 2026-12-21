@@ -27,7 +27,12 @@ from physicsnemo_ops._core import (
     launch_on,
     resolve_stream,
 )
-from physicsnemo_ops.ops.radius_search import RADIUS_SEARCH, normalize_shape, sample_mode_code
+from physicsnemo_ops.ops.radius_search import (
+    RADIUS_SEARCH,
+    RADIUS_SEARCH_CSR,
+    normalize_shape,
+    sample_mode_code,
+)
 
 
 def radius_search(
@@ -123,3 +128,52 @@ def radius_search(
             sample_mode_code(sample),
         )
     return indices, counts
+
+
+def radius_search_csr(
+    points: Any,
+    queries: Any,
+    radius: float,
+    *,
+    stream: int | None = None,
+) -> tuple[Any, Any]:
+    """
+    Find all points within ``radius`` of every query, returned in CSR layout.
+
+    Parameters
+    ----------
+    points : array-like (CUDA)
+        Reference points, shape ``(N, D)`` or ``(B, N, D)`` float32; any object
+        exposing ``__cuda_array_interface__`` or ``__dlpack__``.
+    queries : array-like (CUDA)
+        Query points, shape ``(Q, D)`` or ``(B, Q, D)`` float32, matching batch
+        structure.
+    radius : float
+        Positive finite search radius. Boundary points are included.
+    stream : int, optional
+        Raw cudaStream_t handle to launch on. Defaults to the producing
+        framework's current stream.
+
+    Returns
+    -------
+    indices : array-like (CUDA)
+        Int32 ``(E,)`` flat point indices ``b * N + p``.
+    offsets : array-like (CUDA)
+        Int32 ``(B * Q + 1,)`` monotone CSR offsets.
+
+    Notes
+    -----
+    Allocating ``indices`` synchronizes the host once. Runs through the torch
+    implementations, so PyTorch must be installed.
+    """
+    launch_stream = stream if stream is not None else resolve_stream(points)
+    point_view = as_device_view(points, launch_stream)
+    query_view = as_device_view(queries, launch_stream)
+    RADIUS_SEARCH_CSR.validate(point_view, query_view, radius)
+    from physicsnemo_ops.torch import radius_search_csr as torch_radius_search_csr
+
+    from . import _via_torch
+
+    return _via_torch.call(  # type: ignore[no-any-return]
+        torch_radius_search_csr, (points, queries), float(radius), stream=launch_stream
+    )

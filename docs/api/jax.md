@@ -27,6 +27,8 @@ custom calls when the compiled backend is active.
 
 ::: physicsnemo_ops.jax.radius_search
 
+::: physicsnemo_ops.jax.radius_search_csr
+
 ## Attention and Slice Attention
 
 ::: physicsnemo_ops.jax.attn_sdpa

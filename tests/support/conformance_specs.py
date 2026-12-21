@@ -438,6 +438,73 @@ RADIUS_SEARCH = OpSpec(
     vmap_check=_radius_vmap_check,
 )
 
+
+# ------------------------------------------------------- radius_search_csr
+
+
+def _radius_csr_prep(points, queries, radius):
+    from physicsnemo_ops.torch.radius_search import _validate_and_normalize_csr
+
+    pts, qry = _validate_and_normalize_csr(points, queries, radius)
+    return pts, qry, float(radius)
+
+
+def _radius_csr_cases(device: str) -> list[Case]:
+    g = _gen(15)
+    pts = torch.rand(900, 3, generator=g)
+    pts[450:] = pts[:450]  # duplicates
+    pts[3] = float("nan")  # never a hit
+    qry = torch.rand(150, 3, generator=g)
+    batched = (torch.rand(2, 600, 3, generator=g), torch.rand(2, 80, 3, generator=g))
+    cases = [
+        Case("sparse", (pts, qry, 0.08)),
+        Case("dense", (pts, qry, 0.25)),
+        Case("batched", (*batched, 0.2)),
+        Case("empty-cloud", (pts[:0], qry, 0.2)),
+        Case("2d", (torch.rand(700, 2, generator=g), torch.rand(90, 2, generator=g), 0.1)),
+        Case("5d", (torch.rand(400, 5, generator=g), torch.rand(60, 5, generator=g), 0.5)),
+    ]
+    return [
+        Case(c.id, tuple(a.to(device) if isinstance(a, torch.Tensor) else a for a in c.args))
+        for c in cases
+    ]
+
+
+def _radius_csr_reference(points, queries, radius):
+    return points, queries, radius
+
+
+def _radius_csr_check(out, ref, case):
+    from support.radius_ref import assert_csr_matches_reference
+
+    indices, offsets = out
+    points, queries, radius = ref
+    assert_csr_matches_reference(points, queries, indices, offsets, radius)
+
+
+def _radius_csr_opcheck_cases(device: str) -> list[Case]:
+    # Well-separated points so each query hits at most one point and neighbor
+    # order is unique (opcheck requires bitwise-identical eager vs traced output).
+    pts = torch.arange(20, dtype=torch.float32, device=device)[:, None] * torch.tensor(
+        [1.0, 0.0, 0.0], device=device
+    )
+    qry = pts[::2] + torch.tensor([0.1, 0.0, 0.0], device=device)
+    return [Case("unique-hits", (pts, qry, 0.25))]
+
+
+RADIUS_SEARCH_CSR = OpSpec(
+    name="radius_search_csr",
+    module="radius_search",
+    public="radius_search_csr",
+    custom_op="_radius_search_csr_op",
+    impls="radius_search_csr_impls",
+    prep=_radius_csr_prep,
+    cases=_radius_csr_cases,
+    opcheck_cases=_radius_csr_opcheck_cases,
+    reference=_radius_csr_reference,
+    check=_radius_csr_check,
+)
+
 # ------------------------------------------------------ scatter (min / max)
 
 
@@ -1371,6 +1438,7 @@ SPECS = [
     KNN,
     FARTHEST_POINT_SAMPLING,
     RADIUS_SEARCH,
+    RADIUS_SEARCH_CSR,
     SEGMENT_MIN,
     SEGMENT_MAX,
     *CSR_SPECS,

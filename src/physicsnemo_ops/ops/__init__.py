@@ -30,7 +30,7 @@ from .farthest_point_sampling import FARTHEST_POINT_SAMPLING
 from .fused_mlp import FUSED_MLP
 from .knn import KNN
 from .layer_norm import LAYER_NORM, RMS_NORM
-from .radius_search import RADIUS_SEARCH
+from .radius_search import RADIUS_SEARCH, RADIUS_SEARCH_CSR
 from .scatter import GATHER_ROWS, INDEX_PLAN, SCATTER
 from .sdf import SDF_BUILD, SDF_QUERY, SIGNED_DISTANCE_FIELD, SdfStructure
 from .segment_csr import GATHER_CSR, SEGMENT_CSR
@@ -53,6 +53,7 @@ __all__ = [
     "LOOKUP_ROWS",
     "OPS",
     "RADIUS_SEARCH",
+    "RADIUS_SEARCH_CSR",
     "RMS_NORM",
     "SCATTER",
     "SDF_BUILD",

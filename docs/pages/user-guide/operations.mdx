@@ -40,6 +40,7 @@ Exact 3D neighbor queries over batched or unbatched `float32` point clouds (`(*b
 | --- | --- | --- |
 | `knn(points, queries, k)` | Exact `k` nearest reference points for every query point | `(indices, distances)` of shape `(*batch, n_queries, k)` |
 | `radius_search(points, queries, radius, max_neighbors, *, sample="points")` | Up to `max_neighbors` reference points within `radius` of every query | `(indices, counts)` where unused slots are `-1` |
+| `radius_search_csr(points, queries, radius)` | Every reference point within `radius` of every query | `(indices, offsets)` in CSR layout: `indices` has one entry per hit, `offsets` has `n_queries + 1` entries per cloud. Counting the hits synchronizes the host once on CUDA |
 
 For `radius_search`, `sample="points"` (default) finds points within `radius` of each query; `sample="volume"` is also supported for uniform volume sampling modes. On CUDA without the compiled backend, both `knn` and `radius_search` in PyTorch dispatch to built-in Triton kernels.
 

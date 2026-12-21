@@ -60,7 +60,7 @@ from .farthest_point_sampling import farthest_point_sampling
 from .fused_mlp import fused_mlp
 from .knn import knn
 from .layer_norm import layer_norm, rms_norm
-from .radius_search import radius_search
+from .radius_search import radius_search, radius_search_csr
 from .scatter import gather_rows, index_plan, scatter
 from .sdf import sdf_build, sdf_query, signed_distance_field
 from .segment_csr import gather_csr, segment_csr
@@ -82,6 +82,7 @@ __all__ = [
     "layer_norm",
     "lookup_rows",
     "radius_search",
+    "radius_search_csr",
     "rms_norm",
     "scatter",
     "sdf_build",

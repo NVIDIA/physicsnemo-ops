@@ -129,6 +129,59 @@ def _abstract_eval(
     return ((*counts_shape, max_neighbors), DType.INT32), (counts_shape, DType.INT32)
 
 
+def _validate_inputs(
+    points: ArraySpec,
+    queries: ArraySpec,
+    radius: float,
+    op_name: str,
+) -> None:
+    """
+    Validate the inputs shared by ``radius_search`` and ``radius_search_csr``.
+
+    Parameters
+    ----------
+    points : ArraySpec
+        Reference points, shape ``(N, 3)`` or ``(B, N, 3)``.
+    queries : ArraySpec
+        Query points, shape ``(Q, 3)`` or ``(B, Q, 3)``.
+    radius : float
+        Positive finite search radius.
+    op_name : str
+        Op name for error messages.
+
+    Raises
+    ------
+    TypeError
+        If an input dtype is unsupported.
+    ValueError
+        If shapes, devices, contiguity, or ``radius`` are invalid.
+    """
+    points_batch, _, points_unbatched = normalize_shape(tuple(points.shape))
+    queries_batch, _, queries_unbatched = normalize_shape(tuple(queries.shape))
+    if points_unbatched != queries_unbatched:
+        raise ValueError(f"{op_name}: points and queries must both be rank 2 or both be rank 3")
+    if points_batch != queries_batch:
+        raise ValueError(f"{op_name}: points and queries batch sizes must match")
+    if points.shape[-1] != queries.shape[-1]:
+        raise ValueError(
+            f"{op_name}: points and queries must share the coordinate dim, got "
+            f"{points.shape[-1]} and {queries.shape[-1]}"
+        )
+    if points.dtype != DType.FLOAT32:
+        raise TypeError(f"{op_name}: points must be float32, got {dtype_name(points.dtype)}")
+    if queries.dtype != points.dtype:
+        raise TypeError(
+            f"{op_name}: queries dtype {dtype_name(queries.dtype)} must match points {dtype_name(points.dtype)}"
+        )
+    if not points.is_c_contiguous() or not queries.is_c_contiguous():
+        raise ValueError(f"{op_name}: points and queries must be C-contiguous")
+    if not same_device(points, queries):
+        raise ValueError(f"{op_name}: points and queries must be on the same device")
+    is_number = isinstance(radius, numbers.Real) and not isinstance(radius, bool)
+    if not is_number or not math.isfinite(radius) or radius <= 0:
+        raise ValueError(f"{op_name}: radius must be a positive finite number")
+
+
 def _validate(
     points: ArraySpec,
     queries: ArraySpec,
@@ -160,35 +213,56 @@ def _validate(
         If shapes, devices, contiguity, scalar arguments, or ``sample`` are
         invalid.
     """
-    points_batch, _, points_unbatched = normalize_shape(tuple(points.shape))
-    queries_batch, _, queries_unbatched = normalize_shape(tuple(queries.shape))
-    if points_unbatched != queries_unbatched:
-        raise ValueError("radius_search: points and queries must both be rank 2 or both be rank 3")
-    if points_batch != queries_batch:
-        raise ValueError("radius_search: points and queries batch sizes must match")
-    if points.shape[-1] != queries.shape[-1]:
-        raise ValueError(
-            f"radius_search: points and queries must share the coordinate dim, got "
-            f"{points.shape[-1]} and {queries.shape[-1]}"
-        )
-    if points.dtype not in RADIUS_SEARCH.data_dtypes:
-        raise TypeError(f"radius_search: points must be float32, got {dtype_name(points.dtype)}")
-    if queries.dtype != points.dtype:
-        raise TypeError(
-            f"radius_search: queries dtype {dtype_name(queries.dtype)} must match points {dtype_name(points.dtype)}"
-        )
-    if not points.is_c_contiguous() or not queries.is_c_contiguous():
-        raise ValueError("radius_search: points and queries must be C-contiguous")
-    if not same_device(points, queries):
-        raise ValueError("radius_search: points and queries must be on the same device")
-    is_number = isinstance(radius, numbers.Real) and not isinstance(radius, bool)
-    if not is_number or not math.isfinite(radius) or radius <= 0:
-        raise ValueError("radius_search: radius must be a positive finite number")
+    _validate_inputs(points, queries, radius, "radius_search")
     if not isinstance(max_neighbors, int) or isinstance(max_neighbors, bool):
         raise TypeError("radius_search: max_neighbors must be an int")
     if max_neighbors <= 0:
         raise ValueError("radius_search: max_neighbors must be positive")
     sample_mode_code(sample)
+
+
+def _validate_csr(points: ArraySpec, queries: ArraySpec, radius: float) -> None:
+    """
+    Validate unbounded CSR radius-search arguments.
+
+    Parameters
+    ----------
+    points : ArraySpec
+        Reference points, shape ``(N, D)`` or ``(B, N, D)``.
+    queries : ArraySpec
+        Query points, shape ``(Q, D)`` or ``(B, Q, D)``.
+    radius : float
+        Positive finite search radius.
+
+    Raises
+    ------
+    TypeError
+        If an input dtype is unsupported.
+    ValueError
+        If shapes, devices, contiguity, or ``radius`` are invalid.
+    """
+    _validate_inputs(points, queries, radius, "radius_search_csr")
+
+
+def _abstract_eval_csr(
+    queries_shape: tuple[int, ...],
+) -> tuple[tuple[tuple[int, ...], DType], tuple[tuple[int, ...], DType]]:
+    """
+    Compute unbounded CSR radius-search output shapes and dtypes.
+
+    Parameters
+    ----------
+    queries_shape : tuple of int
+        Query point-cloud shape, ``(Q, D)`` or ``(B, Q, D)``.
+
+    Returns
+    -------
+    tuple
+        ``(((-1,), DType.INT32), ((B * Q + 1,), DType.INT32))``. The length
+        of ``indices`` depends on the data, marked as ``-1``.
+    """
+    batch, num_queries, _ = normalize_shape(queries_shape)
+    return ((-1,), DType.INT32), ((batch * num_queries + 1,), DType.INT32)
 
 
 def _workspace_bytes(batch_size: int, num_points: int, num_queries: int, device: int = -1) -> int:
@@ -225,5 +299,23 @@ RADIUS_SEARCH = register(
         validate=_validate,
         workspace_bytes=_workspace_bytes,
         notes=__doc__ or "",
+    )
+)
+
+RADIUS_SEARCH_CSR = register(
+    OpDef(
+        name="radius_search_csr",
+        data_dtypes=(DType.FLOAT32,),
+        index_dtypes=(DType.INT32,),
+        abstract_eval=_abstract_eval_csr,
+        validate=_validate_csr,
+        notes=(
+            "Unbounded radius search in CSR layout: "
+            "radius_search_csr(points[(B,) N, D] f32, queries[(B,) Q, D] f32, radius) "
+            "-> (indices[E] i32, offsets[B * Q + 1] i32). "
+            "Query (b, q) owns indices[offsets[b * Q + q] : offsets[b * Q + q + 1]], "
+            "with flat point indices b * N + p. Allocates indices after counting, "
+            "which synchronizes the host once on CUDA."
+        ),
     )
 )

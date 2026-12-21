@@ -304,3 +304,87 @@ def radius_search(
                 points[b], queries[b, rows], radius, max_neighbors, sample_mode, generator
             )
     return indices, counts
+
+
+def total_hits(offsets: torch.Tensor) -> int:
+    """
+    Read the total hit count from CSR offsets, rejecting int32 overflow.
+
+    Every per-query count is below 2**31, so a prefix sum that wrapped shows
+    as a decrease somewhere in ``offsets``.
+
+    Parameters
+    ----------
+    offsets : torch.Tensor
+        ``(R + 1,)`` int32 CSR offsets.
+
+    Returns
+    -------
+    int
+        ``offsets[-1]`` (one host synchronization on CUDA).
+
+    Raises
+    ------
+    OverflowError
+        If the total does not fit in int32.
+    """
+    wrapped = (offsets[1:] < offsets[:-1]).any()
+    total = int(torch.where(wrapped, -1, offsets[-1]))
+    if total < 0:
+        raise OverflowError("radius_search_csr: more than 2**31 - 1 neighbors in total")
+    return total
+
+
+def search_csr(
+    points: torch.Tensor,
+    queries: torch.Tensor,
+    radius: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Search every cloud by chunked brute force, returning all hits in CSR layout.
+
+    Parameters
+    ----------
+    points : torch.Tensor
+        Contiguous ``(B, N, D)`` float32.
+    queries : torch.Tensor
+        Contiguous ``(B, Q, D)`` float32.
+    radius : float
+        Positive finite radius.
+
+    Returns
+    -------
+    indices : torch.Tensor
+        ``(E,)`` int32 flat point indices ``b * N + p``.
+    offsets : torch.Tensor
+        ``(B * Q + 1,)`` int32 monotone CSR offsets.
+    """
+    batch, n, num_queries = points.shape[0], points.shape[1], queries.shape[1]
+    device = points.device
+    offsets = torch.zeros(batch * num_queries + 1, dtype=torch.int32, device=device)
+    if batch == 0 or n == 0 or num_queries == 0:
+        return torch.empty(0, dtype=torch.int32, device=device), offsets
+
+    radius_sq = float(torch.tensor(radius, dtype=torch.float32) ** 2)
+    chunk = max(1, CHUNK_PAIRS // n)
+    counts: list[torch.Tensor] = []
+    parts: list[torch.Tensor] = []
+    for b in range(batch):
+        pts = points[b]
+        for start in range(0, num_queries, chunk):
+            q_chunk = queries[b, start : start + chunk]
+            if pts.shape[1] == 3:
+                dx = pts[None, :, 0] - q_chunk[:, None, 0]
+                dy = pts[None, :, 1] - q_chunk[:, None, 1]
+                dz = pts[None, :, 2] - q_chunk[:, None, 2]
+                d2 = dx * dx + dy * dy + dz * dz
+            else:
+                d2 = torch.cdist(
+                    q_chunk, pts, p=2.0, compute_mode="donot_use_mm_for_euclid_dist"
+                ).square()
+            hits = d2 <= radius_sq  # NaN never hits
+            counts.append(hits.sum(dim=1, dtype=torch.int32))
+            parts.append((torch.nonzero(hits)[:, 1] + b * n).to(torch.int32))
+    torch.cumsum(torch.cat(counts), 0, out=offsets[1:])
+    total_hits(offsets)
+    return torch.cat(parts), offsets

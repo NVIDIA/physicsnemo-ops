@@ -28,6 +28,8 @@ Differentiable, `torch.compile`- and `vmap`-compatible operations for PyTorch (`
 
 ::: physicsnemo_ops.torch.radius_search
 
+::: physicsnemo_ops.torch.radius_search_csr
+
 ## Attention and Slice Attention
 
 ::: physicsnemo_ops.torch.attn_sdpa

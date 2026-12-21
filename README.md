@@ -41,7 +41,7 @@ selects bitwise-reproducible ones instead; the torch frontend also honours
   `scatter(values, index, num_rows, reduce=...)` for an unsorted index and
   `segment_csr(values, offsets, reduce=...)` / `gather_csr` for sorted rows.
 - Row utilities: `gather_rows`, `index_plan`, `unique_rows`, `lookup_rows`.
-- Neighbors: `knn`, `radius_search`.
+- Neighbors: `knn`, `radius_search`, `radius_search_csr`.
 - Sampling: `farthest_point_sampling`.
 - Attention: `attn_sdpa`, `attn_lse_reduce`, `attn_apply`, and the slice
   attention ops `slice_attn_*`.
