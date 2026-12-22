@@ -176,7 +176,27 @@ def flare_attention(
 
 
 def _norm(x, norm, weight, bias, eps):
-    """Per-head norm over the last axis; parameters follow x's dtype."""
+    """
+    Apply per-head normalization over the last axis; parameters follow ``x``'s dtype.
+
+    Parameters
+    ----------
+    x : torch.Tensor
+        Input tensor.
+    norm : {"rms", "layer"}
+        Normalization kind.
+    weight : torch.Tensor or None
+        Optional scale parameter of shape ``(dim_head,)``.
+    bias : torch.Tensor or None
+        Optional shift parameter of shape ``(dim_head,)`` (layer norm only).
+    eps : float
+        Numerical stability epsilon.
+
+    Returns
+    -------
+    torch.Tensor
+        Normalized tensor with the shape and dtype of ``x``.
+    """
     weight = None if weight is None else weight.to(x.dtype)
     if norm == "rms":
         return rms_norm(x, weight, eps=eps)
@@ -187,7 +207,20 @@ def _norm(x, norm, weight, bias, eps):
 def _check(
     queries, keys, values, seeds, synth_keys, gate_logit, norm, key_w, key_b, seed_w, seed_b
 ) -> None:
-    """Validate the optional arguments (the FLARE++ ones come together)."""
+    """
+    Validate the optional FLARE++ and normalization arguments.
+
+    Parameters
+    ----------
+    queries, keys, values : torch.Tensor
+        Core FLARE attention operands.
+    seeds, synth_keys, gate_logit : torch.Tensor or None
+        Optional FLARE++ synthesis operands (must be supplied all together or none).
+    norm : {"rms", "layer"} or None
+        Optional per-head normalization kind.
+    key_w, key_b, seed_w, seed_b : torch.Tensor or None
+        Optional learned norm scale and shift parameters.
+    """
     plus_args = (seeds, synth_keys, gate_logit)
     plus = all(a is not None for a in plus_args)
     if not plus and any(a is not None for a in plus_args):
@@ -225,6 +258,25 @@ class _SynthEncodeFn(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, q, kv, scale: float, prec: str):
+        """
+        Run the ``K == V`` encode forward and save residuals for backward.
+
+        Parameters
+        ----------
+        ctx : torch.autograd.function.FunctionCtx
+            Autograd context.
+        q, kv : torch.Tensor
+            Queries ``(B, H, S, D)`` and shared keys/values ``(B, H, N, D)``.
+        scale : float
+            Attention scale.
+        prec : str
+            Resolved precision name.
+
+        Returns
+        -------
+        torch.Tensor
+            Pooled dynamic queries ``(B, H, S, D)``.
+        """
         out, lse = attn_lse_reduce_impls(q, kv, kv, scale, prec)
         ctx.save_for_backward(q, kv, out, lse)
         ctx.scale = scale
@@ -233,6 +285,21 @@ class _SynthEncodeFn(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, grad_out):
+        """
+        Compute ``(dq, dk + dv)`` in one fused backend pass (or double backward).
+
+        Parameters
+        ----------
+        ctx : torch.autograd.function.FunctionCtx
+            Autograd context populated by ``forward``.
+        grad_out : torch.Tensor or None
+            Cotangent of the forward output.
+
+        Returns
+        -------
+        tuple
+            Gradients for ``(q, kv, scale, prec)``.
+        """
         if grad_out is None:
             return None, None, None, None
         q, kv, out, lse = ctx.saved_tensors
@@ -256,6 +323,25 @@ class _PoolAndReadFn(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, q, k, v, scale: float, prec: str):
+        """
+        Run pool and read-back forwards and save residuals for backward.
+
+        Parameters
+        ----------
+        ctx : torch.autograd.function.FunctionCtx
+            Autograd context.
+        q, k, v : torch.Tensor
+            Queries ``(B, H, S, D)`` and token-major keys/values ``(B, N, H, D)``.
+        scale : float
+            Attention scale.
+        prec : str
+            Resolved precision name.
+
+        Returns
+        -------
+        torch.Tensor
+            Attended point features ``(B, N, H, D)``.
+        """
         kt, vt = k.transpose(1, 2), v.transpose(1, 2)
         pooled, lse1 = attn_lse_reduce_impls(q, kt, vt, scale, prec)
         out, lse2 = attn_apply_impls(k, q, pooled, scale, prec)
@@ -266,6 +352,21 @@ class _PoolAndReadFn(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, grad_out):
+        """
+        Accumulate pass-1 ``dK`` directly into pass-2's ``dK`` buffer.
+
+        Parameters
+        ----------
+        ctx : torch.autograd.function.FunctionCtx
+            Autograd context populated by ``forward``.
+        grad_out : torch.Tensor or None
+            Cotangent of the forward output.
+
+        Returns
+        -------
+        tuple
+            Gradients for ``(q, k, v, scale, prec)``.
+        """
         if grad_out is None:
             return None, None, None, None, None
         q, k, v, pooled, lse1, out, lse2 = ctx.saved_tensors
@@ -298,7 +399,19 @@ class _PoolAndReadFn(torch.autograd.Function):
 
 
 def _fast_eager(*tensors: torch.Tensor) -> bool:
-    """Whether to use the fused backward autograd functions (plain eager CUDA tensors)."""
+    """
+    Report whether to use the fused eager CUDA backward autograd functions.
+
+    Parameters
+    ----------
+    *tensors : torch.Tensor
+        Attention operand tensors.
+
+    Returns
+    -------
+    bool
+        True for plain eager CUDA 16-bit/fp32 tensors with autograd enabled.
+    """
     if (
         torch.compiler.is_compiling()
         or not torch.is_grad_enabled()
@@ -315,6 +428,23 @@ def _fast_eager(*tensors: torch.Tensor) -> bool:
 
 
 def _synth_encode(seeds, synth, scale, precision):
+    """
+    Run the FLARE++ ``K == V`` synthesis encode (fused backward on eager CUDA).
+
+    Parameters
+    ----------
+    seeds, synth : torch.Tensor
+        Expanded seeds ``(B, H, S, D)`` and synthesis keys ``(B, H, N, D)``.
+    scale : float or None
+        Attention scale.
+    precision : str or None
+        Requested precision name.
+
+    Returns
+    -------
+    torch.Tensor
+        Dynamic query offset ``(B, H, S, D)``.
+    """
     if _fast_eager(seeds, synth):
         s = float(synth.shape[-1] ** -0.5) if scale is None else float(scale)
         prec = _resolve("attn_lse_reduce", "lse_reduce", precision, None)
@@ -323,6 +453,23 @@ def _synth_encode(seeds, synth, scale, precision):
 
 
 def _pool_and_read(queries, keys, values, scale, precision) -> torch.Tensor:
+    """
+    Run FLARE pool + read-back (fused ``dK`` accumulation on eager CUDA).
+
+    Parameters
+    ----------
+    queries, keys, values : torch.Tensor
+        Expanded queries ``(B, H, S, D)`` and token-major keys/values ``(B, N, H, D)``.
+    scale : float or None
+        Attention scale.
+    precision : str or None
+        Requested precision name.
+
+    Returns
+    -------
+    torch.Tensor
+        Attended point features ``(B, N, H, D)``.
+    """
     if _fast_eager(queries, keys, values):
         s = float(keys.shape[-1] ** -0.5) if scale is None else float(scale)
         prec_lse = _resolve("attn_lse_reduce", "lse_reduce", precision, None)

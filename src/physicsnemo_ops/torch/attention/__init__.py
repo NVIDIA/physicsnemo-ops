@@ -965,11 +965,16 @@ def _lse_reduce_backend_backward(
         Cotangent of ``out``.
     precision : str
         Resolved fp32 precision name.
+    sum_kv : bool, optional
+        When True (``k`` and ``v`` share storage), write ``dk + dv`` into ``dk``
+        and return ``dv`` as None.
+    dk_out : torch.Tensor or None, optional
+        Pre-allocated ``dk`` buffer to accumulate into in-place (``accum_dk``).
 
     Returns
     -------
     tuple of torch.Tensor
-        ``(dq, dk, dv)`` in the input dtypes.
+        ``(dq, dk, dv)`` in the input dtypes (``dv`` is None when ``sum_kv``).
 
     Raises
     ------
@@ -1427,25 +1432,25 @@ def _chunked_fused_attention(q, k, v, scale, chunks):
     # Token-major keys (rows strided by H * D) split freely along the batch axis.
     by_batch = k.stride(2) > k.stride(1)
 
-    def fold(t):
-        t = t[:, :, :main].unflatten(2, (chunks, size))  # (B, H, C, L, D)
-        if by_batch:
-            return t.transpose(1, 2).reshape(batch * chunks, heads, size, t.shape[-1])
-        return t.reshape(batch, heads * chunks, size, t.shape[-1])
-
+    k_u = k[:, :, :main].unflatten(2, (chunks, size))
+    v_u = v[:, :, :main].unflatten(2, (chunks, size))
     if by_batch:
         q_c = (
             q.unsqueeze(1)
             .expand(batch, chunks, heads, n_q, dim)
             .reshape(batch * chunks, heads, n_q, dim)
         )
+        k_c = k_u.transpose(1, 2).reshape(batch * chunks, heads, size, k.shape[-1])
+        v_c = v_u.transpose(1, 2).reshape(batch * chunks, heads, size, v.shape[-1])
     else:
         q_c = (
             q.unsqueeze(2)
             .expand(batch, heads, chunks, n_q, dim)
             .reshape(batch, heads * chunks, n_q, dim)
         )
-    out_c, lse_c = _fused_attention(q_c, fold(k), fold(v), scale)
+        k_c = k_u.reshape(batch, heads * chunks, size, k.shape[-1])
+        v_c = v_u.reshape(batch, heads * chunks, size, v.shape[-1])
+    out_c, lse_c = _fused_attention(q_c, k_c, v_c, scale)
     if by_batch:  # -> (B, H, C, Nq, ...)
         out_c = out_c.unflatten(0, (batch, chunks)).transpose(1, 2)
         lse_c = lse_c.unflatten(0, (batch, chunks)).transpose(1, 2)
@@ -2282,7 +2287,7 @@ def _apply_backward(ctx, grad_out, grad_lse):
 
 def _aten_apply_backward(kq, keys, values, out, lse, scale, grad_out):
     """
-    attn_apply backward through aten's fused kernel, the tokens split into chunks.
+    Run ``attn_apply`` backward via aten's fused kernel with tokens split into chunks.
 
     The kernel parallelizes its backward over key blocks, which are few
     here (the latents), so the tokens are split into chunks run as extra
@@ -2292,14 +2297,18 @@ def _aten_apply_backward(kq, keys, values, out, lse, scale, grad_out):
 
     Parameters
     ----------
-    kq, out, grad_out : torch.Tensor
-        Token-major queries, forward output and its cotangent ``(B, N, H, D)``.
+    kq : torch.Tensor
+        Token-major queries ``(B, N, H, D)``.
     keys, values : torch.Tensor
         ``(B, H, S, D)``.
+    out : torch.Tensor
+        Forward output ``(B, N, H, D)``.
     lse : torch.Tensor
         Forward log-sum-exp ``(B, H, N)``, float32.
     scale : float
         Attention scale.
+    grad_out : torch.Tensor
+        Cotangent of ``out`` ``(B, N, H, D)``.
 
     Returns
     -------
@@ -2313,35 +2322,41 @@ def _aten_apply_backward(kq, keys, values, out, lse, scale, grad_out):
     size = n // chunks
     main = size * chunks
 
-    def fold(t):  # (B, main, H, D) -> (B * C, H, L, D)
-        return t[:, :main].reshape(batch * chunks, size, heads, t.shape[-1]).transpose(1, 2)
-
-    def rep(t):  # (B, H, S, D) -> (B * C, H, S, D)
-        return (
-            t.unsqueeze(1).expand(batch, chunks, *t.shape[1:]).reshape(batch * chunks, *t.shape[1:])
-        )
-
     lse_c = (
         lse[:, :, :main]
         .unflatten(2, (chunks, size))
         .transpose(1, 2)
         .reshape(batch * chunks, heads, size)
     )
-    dq, dk, dv = _aten_sdpa_backward(
-        fold(kq), rep(keys), rep(values), fold(out), lse_c, scale, fold(grad_out)
+    kq_c = kq[:, :main].reshape(batch * chunks, size, heads, dim).transpose(1, 2)
+    out_c = out[:, :main].reshape(batch * chunks, size, heads, dim).transpose(1, 2)
+    go_c = grad_out[:, :main].reshape(batch * chunks, size, heads, dim).transpose(1, 2)
+    k_c = (
+        keys.unsqueeze(1)
+        .expand(batch, chunks, *keys.shape[1:])
+        .reshape(batch * chunks, *keys.shape[1:])
     )
+    v_c = (
+        values.unsqueeze(1)
+        .expand(batch, chunks, *values.shape[1:])
+        .reshape(batch * chunks, *values.shape[1:])
+    )
+    dq, dk, dv = _aten_sdpa_backward(kq_c, k_c, v_c, out_c, lse_c, scale, go_c)
     dk = dk.unflatten(0, (batch, chunks)).float().sum(1)
     dv = dv.unflatten(0, (batch, chunks)).float().sum(1)
     dkq = torch.empty_like(kq, memory_format=torch.contiguous_format)
     dkq[:, :main] = dq.transpose(1, 2).reshape(batch, main, heads, dim)
     if main < n:
-
-        def tail(t):
-            t = t[:, main:].transpose(1, 2)
-            return t if _aligned16(t) else t.contiguous()
-
+        kq_t, out_t, go_t = (
+            x if _aligned16(x) else x.contiguous()
+            for x in (
+                kq[:, main:].transpose(1, 2),
+                out[:, main:].transpose(1, 2),
+                grad_out[:, main:].transpose(1, 2),
+            )
+        )
         dq_t, dk_t, dv_t = _aten_sdpa_backward(
-            tail(kq), keys, values, tail(out), lse[:, :, main:].contiguous(), scale, tail(grad_out)
+            kq_t, keys, values, out_t, lse[:, :, main:].contiguous(), scale, go_t
         )
         dkq[:, main:] = dq_t.transpose(1, 2)
         dk += dk_t.float()
@@ -2945,7 +2960,25 @@ def attn_apply(
 
 
 def _lse_reduce_bwd_sum_kv(q, kv, out, lse, scale, grad_out, precision_in):
-    """Run ``attn_lse_reduce`` backward for ``k is v``, returning ``(dq, dkv)``."""
+    """
+    Run ``attn_lse_reduce`` backward for ``k is v``, returning ``(dq, dkv)``.
+
+    Parameters
+    ----------
+    q, kv, out, lse : torch.Tensor
+        Forward inputs (shared ``k == v``) and outputs.
+    scale : float
+        Attention scale.
+    grad_out : torch.Tensor
+        Cotangent of ``out``.
+    precision_in : str
+        The forward's resolved precision.
+
+    Returns
+    -------
+    tuple of torch.Tensor
+        ``(dq, dk + dv)`` in the input dtypes.
+    """
     precision, strict = backward_policy(
         "lse_reduce_bwd", q.dtype is torch.float32, precision_in, q.is_cuda
     )
@@ -2967,7 +3000,27 @@ def _lse_reduce_bwd_sum_kv(q, kv, out, lse, scale, grad_out, precision_in):
 
 
 def _lse_reduce_bwd_accum_dk(q, k, v, out, lse, scale, grad_out, precision_in, dk_init):
-    """Run ``attn_lse_reduce`` backward adding ``dk`` into ``dk_init`` (a fresh buffer)."""
+    """
+    Run ``attn_lse_reduce`` backward adding ``dk`` into ``dk_init`` (a fresh buffer).
+
+    Parameters
+    ----------
+    q, k, v, out, lse : torch.Tensor
+        Forward inputs and outputs.
+    scale : float
+        Attention scale.
+    grad_out : torch.Tensor
+        Cotangent of ``out``.
+    precision_in : str
+        The forward's resolved precision.
+    dk_init : torch.Tensor
+        Fresh ``(B, H, N, D)`` buffer to accumulate ``dk`` into.
+
+    Returns
+    -------
+    tuple of torch.Tensor
+        ``(dq, dk_init + dk, dv)`` in the input dtypes.
+    """
     precision, strict = backward_policy(
         "lse_reduce_bwd", q.dtype is torch.float32, precision_in, q.is_cuda
     )

@@ -176,7 +176,27 @@ def flare_attention(
 
 
 def _norm(x, norm, weight, bias, eps):
-    """Per-head norm over the last axis; parameters follow x's dtype."""
+    """
+    Apply per-head normalization over the last axis; parameters follow ``x``'s dtype.
+
+    Parameters
+    ----------
+    x : jax.Array
+        Input array.
+    norm : {"rms", "layer"}
+        Normalization kind.
+    weight : jax.Array or None
+        Optional scale parameter of shape ``(dim_head,)``.
+    bias : jax.Array or None
+        Optional shift parameter of shape ``(dim_head,)`` (layer norm only).
+    eps : float
+        Numerical stability epsilon.
+
+    Returns
+    -------
+    jax.Array
+        Normalized array with the shape and dtype of ``x``.
+    """
     weight = None if weight is None else weight.astype(x.dtype)
     if norm == "rms":
         return rms_norm(x, weight, eps=eps)
@@ -187,7 +207,20 @@ def _norm(x, norm, weight, bias, eps):
 def _check(
     queries, keys, values, seeds, synth_keys, gate_logit, norm, key_w, key_b, seed_w, seed_b
 ) -> None:
-    """Validate the optional arguments (the FLARE++ ones come together)."""
+    """
+    Validate the optional FLARE++ and normalization arguments.
+
+    Parameters
+    ----------
+    queries, keys, values : jax.Array
+        Core FLARE attention operands.
+    seeds, synth_keys, gate_logit : jax.Array or None
+        Optional FLARE++ synthesis operands (must be supplied all together or none).
+    norm : {"rms", "layer"} or None
+        Optional per-head normalization kind.
+    key_w, key_b, seed_w, seed_b : jax.Array or None
+        Optional learned norm scale and shift parameters.
+    """
     plus_args = (seeds, synth_keys, gate_logit)
     plus = all(a is not None for a in plus_args)
     if not plus and any(a is not None for a in plus_args):

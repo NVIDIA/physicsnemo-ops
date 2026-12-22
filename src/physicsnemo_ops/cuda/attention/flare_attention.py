@@ -41,8 +41,6 @@ from __future__ import annotations
 import math
 from typing import Any, Literal
 
-import numpy as np
-
 from physicsnemo_ops._core.precision import PrecisionName
 from physicsnemo_ops.cuda.layer_norm import layer_norm, rms_norm
 
@@ -148,7 +146,7 @@ def flare_attention(
     )
     eps = _DEFAULT_EPS[norm] if norm is not None and norm_eps is None else norm_eps
     batch = keys.shape[0]
-    acc = np.promote_types(keys.dtype, np.float32)  # query terms: float32 or wider
+    acc = "float64" if str(keys.dtype) == "float64" else "float32"  # query terms: float32 or wider
 
     if norm is not None:
         queries = _norm(queries.astype(acc), norm, None, None, eps, stream)
@@ -188,7 +186,29 @@ def flare_attention(
 
 
 def _norm(x: Any, norm: str, weight: Any, bias: Any, eps: float | None, stream: int | None) -> Any:
-    """Per-head norm over the last axis; parameters follow x's dtype."""
+    """
+    Apply per-head normalization over the last axis; parameters follow ``x``'s dtype.
+
+    Parameters
+    ----------
+    x : Any
+        Input CUDA array.
+    norm : {"rms", "layer"}
+        Normalization kind.
+    weight : Any
+        Optional scale parameter of shape ``(dim_head,)``.
+    bias : Any
+        Optional shift parameter of shape ``(dim_head,)`` (layer norm only).
+    eps : float or None
+        Numerical stability epsilon (None uses the norm's default).
+    stream : int or None
+        CUDA stream handle.
+
+    Returns
+    -------
+    Any
+        Normalized array with the shape and dtype of ``x``.
+    """
     weight = None if weight is None else weight.astype(x.dtype)
     e = _DEFAULT_EPS[norm] if eps is None else eps
     if norm == "rms":
@@ -210,7 +230,20 @@ def _check(
     seed_w: Any,
     seed_b: Any,
 ) -> None:
-    """Validate the optional arguments (the FLARE++ ones come together)."""
+    """
+    Validate the optional FLARE++ and normalization arguments.
+
+    Parameters
+    ----------
+    queries, keys, values : Any
+        Core FLARE attention operands.
+    seeds, synth_keys, gate_logit : Any
+        Optional FLARE++ synthesis operands (must be supplied all together or none).
+    norm : {"rms", "layer"} or None
+        Optional per-head normalization kind.
+    key_w, key_b, seed_w, seed_b : Any
+        Optional learned norm scale and shift parameters.
+    """
     plus_args = (seeds, synth_keys, gate_logit)
     plus = all(a is not None for a in plus_args)
     if not plus and any(a is not None for a in plus_args):
