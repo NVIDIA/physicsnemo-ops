@@ -19,6 +19,8 @@ layers with the same weights: values, gradients, jit."""
 
 from __future__ import annotations
 
+from functools import partial
+
 import numpy as np
 import pytest
 
@@ -130,3 +132,103 @@ def test_flare_attention_matches_torch_reference(scale):
     close(jax.jit(fn)(*args), want)
     grads = jax.grad(lambda *a: (fn(*a) ** 2).sum(), argnums=(0, 1, 2))(*args)
     assert all(bool(jnp.isfinite(g).all()) for g in grads)
+
+
+# FLARE++ (Puri et al., arXiv 2608.11519): queries synthesized from the input.
+
+
+def plain_sdpa(q, k, v, scale=None):
+    scale = q.shape[-1] ** -0.5 if scale is None else scale
+    mm = partial(jnp.matmul, precision="highest")  # not tf32 on a GPU
+    return mm(jax.nn.softmax(mm(q, jnp.swapaxes(k, -1, -2)) * scale, axis=-1), v)
+
+
+def plain_norm(x, norm, weight=None, bias=None):
+    """Per-head norm over D in plain jnp, with the default epsilons."""
+    if norm == "layer":
+        x = x - x.mean(-1, keepdims=True)
+    eps = 1e-6 if norm == "rms" else 1e-5
+    y = x / jnp.sqrt((x * x).mean(-1, keepdims=True) + eps)
+    y = y if weight is None else y * weight
+    return y if bias is None else y + bias
+
+
+def plain_plus(q, k, v, seeds, synth, gate, kw=None, kb=None, sw=None, sb=None, norm="rms",
+               scale=None):  # fmt: skip
+    """FLARE++ in plain jnp: synthesis, gated anchor, then FLARE's two steps."""
+    b = k.shape[0]
+    k = plain_norm(k, norm, kw, kb).transpose(0, 2, 1, 3)
+    synth = plain_norm(synth, norm).transpose(0, 2, 1, 3)
+    seeds = jnp.broadcast_to(plain_norm(seeds, norm, sw, sb), (b, *seeds.shape[1:]))
+    gate = jax.nn.sigmoid(gate).reshape(1, -1, 1, 1)
+    q = plain_norm(q, norm) + gate * plain_sdpa(seeds, synth, synth, scale)
+    pooled = plain_sdpa(q, k, v.transpose(0, 2, 1, 3), scale)
+    return plain_sdpa(k, q, pooled, scale).transpose(0, 2, 1, 3)
+
+
+def make_plus(norm="rms"):
+    """FLARE++ inputs: shared anchor and seeds; None for the rms biases."""
+    shapes = [(1, H, S, D), (B, N, H, D), (B, N, H, D), (1, H, S, D), (B, N, H, D), (H,)]
+    shapes += [(D,)] * 4
+    out = [jnp.asarray(rand(*s, seed=i)) for i, s in enumerate(shapes)]
+    out[6], out[8] = 1 + 0.5 * out[6], 1 + 0.5 * out[8]  # norm scales near 1
+    if norm == "rms":
+        out[7] = out[9] = None
+    return tuple(out)
+
+
+def call_plus(inputs, norm="rms", **kw):
+    q, k, v, seeds, synth, gate, kw_, kb, sw, sb = inputs
+    return flare_attention(
+        q, k, v, seeds=seeds, synth_keys=synth, gate_logit=gate, norm=norm,
+        key_norm_weight=kw_, key_norm_bias=kb, seed_norm_weight=sw, seed_norm_bias=sb, **kw,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("norm", ["rms", "layer"])
+@pytest.mark.parametrize("scale", [None, 1.0])
+def test_flare_plus_matches_plain_jax(norm, scale):
+    inputs = make_plus(norm)
+    want = plain_plus(*inputs, norm=norm, scale=scale)
+    close(call_plus(inputs, norm, scale=scale, precision="ieee"), want)
+    close(jax.jit(lambda *a: call_plus(a, norm, scale=scale, precision="ieee"))(*inputs), want)
+
+
+@pytest.mark.parametrize("norm", ["rms", "layer"])
+def test_flare_plus_gradients_match_plain_jax(norm):
+    inputs = make_plus(norm)
+    argnums = tuple(i for i, t in enumerate(inputs) if t is not None)
+
+    def loss(f):
+        return lambda *a: (f(*a) ** 2).sum()
+
+    got = jax.grad(loss(lambda *a: call_plus(a, norm, precision="ieee")), argnums)(*inputs)
+    want = jax.grad(loss(lambda *a: plain_plus(*a, norm=norm)), argnums)(*inputs)
+    for i, g, w in zip(argnums, got, want, strict=True):
+        w = np.asarray(w)
+        assert np.abs(np.asarray(g) - w).max() <= 5e-3 * np.abs(w).max(), i
+
+
+def test_flare_norm_without_seeds_is_normalized_flare():
+    q, k, v, *_, kw, _, _, _ = make_plus()
+    got = flare_attention(q, k, v, norm="rms", key_norm_weight=kw, precision="ieee")
+    want = flare_attention(plain_norm(q, "rms"), plain_norm(k, "rms", kw), v, precision="ieee")
+    close(got, want)
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"seeds": "q"}, "all of seeds"),
+        ({"norm": "batch"}, "norm must be"),
+        ({"key_norm_weight": "w"}, "need norm"),
+        ({"norm": "rms", "key_norm_bias": "w"}, "no bias"),
+        ({"norm": "rms", "seed_norm_weight": "w"}, "need FLARE"),
+        ({"norm": "rms", "key_norm_weight": "q"}, "key_norm_weight must have shape"),
+    ],
+)
+def test_flare_plus_rejects_bad_arguments(kwargs, match):
+    q, k, v = make_plus()[:3]
+    kwargs = {key: {"q": q, "w": jnp.ones(D)}.get(val, val) for key, val in kwargs.items()}
+    with pytest.raises(ValueError, match=match):
+        flare_attention(q, k, v, **kwargs)

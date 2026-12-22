@@ -39,6 +39,12 @@ Zero-copy, non-differentiable operations over CuPy arrays and any object exposin
 
 ::: physicsnemo_ops.cuda.slice_attn_flash_encode
 
+### Reference Attention Compositions
+
+::: physicsnemo_ops.cuda.attention.physics_attention.slice_attention
+
+::: physicsnemo_ops.cuda.attention.flare_attention.flare_attention
+
 ## Layers and Epilogues
 
 ::: physicsnemo_ops.cuda.fused_mlp

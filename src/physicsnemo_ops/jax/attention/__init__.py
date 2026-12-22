@@ -753,3 +753,10 @@ def attn_apply(
         return biased.astype(kq.dtype)
     out: jax.Array = _attn_apply(kq, keys, values, scale, prec)
     return out
+
+
+# Re-exported last: the FLARE module imports the ops defined above. The
+# ``flare_attention`` submodule stays importable by its full dotted path.
+from .flare_attention import flare_attention
+
+__all__ = ["attn_apply", "attn_lse_reduce", "attn_sdpa", "flare_attention"]

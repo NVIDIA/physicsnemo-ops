@@ -28,6 +28,7 @@ from .attention import (
     attn_apply,
     attn_lse_reduce,
     attn_sdpa,
+    flare_attention,
     slice_attn_flash_encode,
     slice_attn_softmax_reduce,
 )
@@ -50,6 +51,7 @@ __all__ = [
     "attn_sdpa",
     "epilogue",
     "farthest_point_sampling",
+    "flare_attention",
     "fused_mlp",
     "gather_csr",
     "gather_rows",

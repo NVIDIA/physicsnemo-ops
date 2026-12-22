@@ -1,0 +1,26 @@
+---
+title: "FLARE and FLARE++ Attention"
+description: "Build FLARE and FLARE++ transformer blocks for point clouds and meshes with flare_attention in PyTorch."
+---
+
+`flare_attention(queries, keys, values)` is linear in the number of points `N`. A small set of `S` learned queries pools all `N` points (`attn_lse_reduce`), and then every point reads the `S` pooled tokens back (`attn_apply`). The function has no parameters: the model owns the learned queries and the projections that make the keys and values. It takes `queries` of shape `(1 or B, H, S, D)` and `keys`/`values` of shape `(B, N, H, D)`, and returns `(B, N, H, D)`.
+
+## FLARE Block
+
+This pre-norm block projects the point features to keys and values, attends through the learned queries, and adds an MLP. The model sets the projection depth: `kv_depth=1` uses one `Linear`, and `kv_depth=2` uses a 2-layer MLP.
+
+<Code src="../../../tests/docs/snippets/example_flare_torch.py" lines="16-999" title="FlareBlock (PyTorch)" />
+
+## FLARE++ Block
+
+FLARE++ builds the queries from the input. Pass all three of `seeds`, `synth_keys`, and `gate_logit` to enable it:
+
+- `seeds` `(1 or B, H, S, D)`: learned seeds that pool the synthesis keys of the points. The synthesis keys are also the values of this pool.
+- `synth_keys` `(B, N, H, D)`: a separate projection of the points.
+- `gate_logit` `(H,)`: a per-head gate. The pooled result is scaled by `sigmoid(gate_logit)` and added to the fixed `queries`.
+
+With `norm="rms"`, every head normalizes its queries, keys, seeds, and synthesis keys over `D`. `key_norm_weight` and `seed_norm_weight` are the learned scales of the key and seed norms. `norm="layer"` also accepts `key_norm_bias` and `seed_norm_bias`.
+
+<Code src="../../../tests/docs/snippets/example_flare_plus_torch.py" lines="16-999" title="FlarePlusBlock (PyTorch)" />
+
+`physicsnemo_ops.jax.flare_attention` and `physicsnemo_ops.cuda.flare_attention` take the same arguments.
