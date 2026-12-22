@@ -44,10 +44,16 @@ from .slice_attention import (
 )
 from .slice_flash_encode import slice_attn_flash_encode
 
+# isort: split
+# Imported last: the FLARE module imports the ops above. The
+# ``flare_attention`` submodule stays importable by its full dotted path.
+from .flare_attention import flare_attention
+
 __all__ = [
     "attn_apply",
     "attn_lse_reduce",
     "attn_sdpa",
+    "flare_attention",
     "slice_attn_flash_encode",
     "slice_attn_softmax_reduce",
 ]

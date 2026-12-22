@@ -97,3 +97,86 @@ def test_flare_attention_matches_torch_reference(scale):
         flare_attention(*map(to_cupy, (queries, keys, values)), scale=scale),
         torch_flare(queries, keys, values, scale=scale),
     )
+
+
+# FLARE++ (Puri et al., arXiv 2608.11519): queries synthesized from the input.
+
+
+def plain_sdpa(q, k, v, scale=None):
+    scale = q.shape[-1] ** -0.5 if scale is None else scale
+    logits = q @ k.swapaxes(-1, -2) * scale
+    w = cupy.exp(logits - logits.max(-1, keepdims=True))
+    return w / w.sum(-1, keepdims=True) @ v
+
+
+def plain_norm(x, norm, weight=None, bias=None):
+    """Per-head norm over D in plain CuPy, with the default epsilons."""
+    if norm == "layer":
+        x = x - x.mean(-1, keepdims=True)
+    eps = 1e-6 if norm == "rms" else 1e-5
+    y = x / cupy.sqrt((x * x).mean(-1, keepdims=True) + eps)
+    y = y if weight is None else y * weight
+    return y if bias is None else y + bias
+
+
+def plain_plus(q, k, v, seeds, synth, gate, kw=None, kb=None, sw=None, sb=None, norm="rms",
+               scale=None):  # fmt: skip
+    """FLARE++ in plain CuPy: synthesis, gated anchor, then FLARE's two steps."""
+    b = k.shape[0]
+    k = plain_norm(k, norm, kw, kb).transpose(0, 2, 1, 3)
+    synth = plain_norm(synth, norm).transpose(0, 2, 1, 3)
+    seeds = plain_norm(seeds, norm, sw, sb).repeat(b, axis=0)
+    gate = (1 / (1 + cupy.exp(-gate))).reshape(1, -1, 1, 1)
+    q = plain_norm(q, norm) + gate * plain_sdpa(seeds, synth, synth, scale)
+    pooled = plain_sdpa(q, k, v.transpose(0, 2, 1, 3), scale)
+    return plain_sdpa(k, q, pooled, scale).transpose(0, 2, 1, 3)
+
+
+def make_plus(norm="rms"):
+    """FLARE++ CuPy inputs: shared anchor and seeds; None for the rms biases."""
+    shapes = [(1, H, S, D), (B, N, H, D), (B, N, H, D), (1, H, S, D), (B, N, H, D), (H,)]
+    shapes += [(D,)] * 4
+    out = [to_cupy(rand(*s, seed=i)) for i, s in enumerate(shapes)]
+    out[6], out[8] = 1 + 0.5 * out[6], 1 + 0.5 * out[8]  # norm scales near 1
+    if norm == "rms":
+        out[7] = out[9] = None
+    return tuple(out)
+
+
+@pytest.mark.parametrize("norm", ["rms", "layer"])
+@pytest.mark.parametrize("scale", [None, 1.0])
+def test_flare_plus_matches_plain_cupy(norm, scale):
+    q, k, v, seeds, synth, gate, kw, kb, sw, sb = inputs = make_plus(norm)
+    got = flare_attention(
+        q, k, v, seeds=seeds, synth_keys=synth, gate_logit=gate, norm=norm,
+        key_norm_weight=kw, key_norm_bias=kb, seed_norm_weight=sw, seed_norm_bias=sb,
+        scale=scale, precision="ieee",
+    )  # fmt: skip
+    close(got, torch.from_dlpack(plain_plus(*inputs, norm=norm, scale=scale)))
+
+
+def test_flare_norm_without_seeds_is_normalized_flare():
+    q, k, v, *_, kw, _, _, _ = make_plus()
+    got = flare_attention(q, k, v, norm="rms", key_norm_weight=kw, precision="ieee")
+    want = flare_attention(plain_norm(q, "rms"), plain_norm(k, "rms", kw), v, precision="ieee")
+    close(got, torch.from_dlpack(want))
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"seeds": "q"}, "all of seeds"),
+        ({"norm": "batch"}, "norm must be"),
+        ({"key_norm_weight": "w"}, "need norm"),
+        ({"norm": "rms", "key_norm_bias": "w"}, "no bias"),
+        ({"norm": "rms", "seed_norm_weight": "w"}, "need FLARE"),
+        ({"norm": "rms", "key_norm_weight": "q"}, "key_norm_weight must have shape"),
+    ],
+)
+def test_flare_plus_rejects_bad_arguments(kwargs, match):
+    q, k, v = make_plus()[:3]
+    kwargs = {
+        key: {"q": q, "w": cupy.ones(D, cupy.float32)}.get(val, val) for key, val in kwargs.items()
+    }
+    with pytest.raises(ValueError, match=match):
+        flare_attention(q, k, v, **kwargs)

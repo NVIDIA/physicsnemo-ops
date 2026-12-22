@@ -52,7 +52,7 @@ except Exception as _e:  # noqa: BLE001 — CPU-only jax installs may reject the
 from physicsnemo_ops.ops.scatter import IndexPlan
 from physicsnemo_ops.ops.sdf import SdfStructure
 
-from .attention import attn_apply, attn_lse_reduce, attn_sdpa
+from .attention import attn_apply, attn_lse_reduce, attn_sdpa, flare_attention
 from .attention.slice_attention import slice_attn_softmax_reduce
 from .attention.slice_flash_encode import slice_attn_flash_encode
 from .epilogue import epilogue
@@ -74,6 +74,7 @@ __all__ = [
     "attn_sdpa",
     "epilogue",
     "farthest_point_sampling",
+    "flare_attention",
     "fused_mlp",
     "gather_csr",
     "gather_rows",

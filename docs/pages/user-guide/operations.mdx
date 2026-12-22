@@ -57,7 +57,7 @@ Standard self-attention scales quadratically ($O(N^2)$) with the number of mesh 
 
 Two reference compositions ship inside `physicsnemo_ops.<frontend>.attention`:
 - `physics_attention.slice_attention` — Transolver's slice $\rightarrow$ attend $\rightarrow$ deslice block (`slice_attn_flash_encode` $\rightarrow$ `attn_sdpa` $\rightarrow$ `attn_apply`).
-- `flare_attention.flare_attention` — FLARE's pool $\rightarrow$ read-back block (`attn_lse_reduce` $\rightarrow$ `attn_apply`).
+- `flare_attention(queries, keys, values, ...)` — FLARE's pool $\rightarrow$ read-back block (`attn_lse_reduce` $\rightarrow$ `attn_apply`), also exported as `physicsnemo_ops.<frontend>.flare_attention`. Passing `seeds`, `synth_keys`, and a per-head `gate_logit` turns it into FLARE++: the seeds first pool the synthesis keys into input-dependent queries, which are added to the fixed `queries` through `sigmoid(gate_logit)`. `norm="rms"` or `norm="layer"` adds per-head normalization of the queries, keys, seeds, and synthesis keys, with optional learned `key_norm_weight`/`key_norm_bias` and `seed_norm_weight`/`seed_norm_bias`.
 
 See the [PyTorch API Reference](/api-reference/torch) for the full signatures of these reference compositions.
 

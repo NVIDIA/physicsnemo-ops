@@ -41,8 +41,8 @@ runs on the backend when it serves the call and otherwise as composite
 torch math.
 
 Backward routing (``PNO_ATTN_BWD``): the default tries the backend's
-backward when it serves the call, then aten's memory-efficient backward
-(attn_sdpa only), and finally the composite chunked backward. ``aten`` and
+backward when it serves the call, then aten's memory-efficient backward,
+and finally the composite chunked backward. ``aten`` and
 ``composite`` select those routes directly; ``PNO_ATTN_ROUTE`` (``auto`` /
 ``exact`` / ``tensor``) overrides the backend route per op.
 The composite is flash-style: probabilities are rebuilt per chunk, so no
@@ -384,6 +384,77 @@ def _bwd_served(q: torch.Tensor, n_kv: int) -> bool:
             batch, heads, n_q, n_kv, dim_head, int(dtype_code(q.dtype)), q.device.index
         )
     )
+
+
+def _token_major(t: torch.Tensor) -> bool:
+    """
+    Whether ``t`` is the ``(B, H, N, D)`` view of a contiguous ``(B, N, H, D)`` tensor.
+
+    Parameters
+    ----------
+    t : torch.Tensor
+        A 4-D ``(B, H, N, D)`` operand.
+
+    Returns
+    -------
+    bool
+        True for the head-transposed view of token-major features (and not
+        also contiguous, as with one head).
+    """
+    b, h, n, d = t.shape
+    return (
+        not t.is_contiguous()
+        and t.stride(3) == 1
+        and t.stride(1) == d
+        and t.stride(2) == h * d
+        and (b == 1 or t.stride(0) == n * h * d)
+    )
+
+
+def _empty_layout(ref: torch.Tensor, bnhd: bool) -> torch.Tensor:
+    """
+    Empty tensor of ``ref``'s shape, token-major (``_token_major``) or contiguous.
+
+    Token-major operands get token-major gradients, so the gradient of the
+    ``(B, N, H * D)`` features they view needs no strided copy.
+
+    Parameters
+    ----------
+    ref : torch.Tensor
+        A 4-D ``(B, H, N, D)`` operand.
+    bnhd : bool
+        Token-major (else contiguous).
+
+    Returns
+    -------
+    torch.Tensor
+        The uninitialized result.
+    """
+    if bnhd:
+        b, h, n, d = ref.shape
+        return ref.new_empty((b, n, h, d)).transpose(1, 2)
+    return ref.new_empty(ref.shape)
+
+
+def _to_layout(t: torch.Tensor, bnhd: bool) -> torch.Tensor:
+    """
+    ``t`` in the layout ``_empty_layout`` gives, copied only if it differs.
+
+    Parameters
+    ----------
+    t : torch.Tensor
+        A 4-D ``(B, H, N, D)`` tensor.
+    bnhd : bool
+        Token-major (else contiguous).
+
+    Returns
+    -------
+    torch.Tensor
+        ``t`` in that layout.
+    """
+    if bnhd:
+        return t if _token_major(t) else t.transpose(1, 2).contiguous().transpose(1, 2)
+    return t.contiguous()
 
 
 def _prep4(t: torch.Tensor) -> torch.Tensor:
@@ -856,7 +927,19 @@ def _backend_sdpa_backward(q, k, v, out, lse, scale, grad_out, precision="tf32")
     return dq, dk, dv
 
 
-def _lse_reduce_backend_backward(q, k, v, out, lse, scale, grad_out, precision):
+def _lse_reduce_backend_backward(
+    q,
+    k,
+    v,
+    out,
+    lse,
+    scale,
+    grad_out,
+    precision,
+    *,
+    sum_kv: bool = False,
+    dk_out: torch.Tensor | None = None,
+):
     """
     Deterministic backend backward of ``attn_lse_reduce``.
 
@@ -912,12 +995,13 @@ def _lse_reduce_backend_backward(q, k, v, out, lse, scale, grad_out, precision):
     ws = torch.empty(ws_bytes, dtype=torch.uint8, device=q.device)
     dq_shape = (heads, n_q, dim_head) if reduce_batch else tuple(q.shape)
     dq32 = torch.empty(dq_shape, dtype=torch.float32, device=q.device)
-    dk = torch.empty(k.shape, dtype=k.dtype, device=k.device)
-    dv = torch.empty(v.shape, dtype=v.dtype, device=v.device)
+    accum_dk = dk_out is not None
+    dk = dk_out if dk_out is not None else _empty_layout(k, _token_major(k))
+    dv = None if sum_kv else _empty_layout(v, _token_major(v))
     _C.attn_lse_reduce_bwd(
         dq32.data_ptr(),
         dk.data_ptr(),
-        dv.data_ptr(),
+        0 if dv is None else dv.data_ptr(),
         q.data_ptr(),
         k.data_ptr(),
         v.data_ptr(),
@@ -946,9 +1030,16 @@ def _lse_reduce_backend_backward(q, k, v, out, lse, scale, grad_out, precision):
         grad_out.stride(0),
         grad_out.stride(1),
         grad_out.stride(2),
+        dk.stride(0),
+        dk.stride(1),
+        dk.stride(2),
+        -1 if dv is None else dv.stride(0),
+        -1 if dv is None else dv.stride(1),
+        -1 if dv is None else dv.stride(2),
         reduce_batch,
         q.device.index,
         precision=PRECISION_CODE[precision],
+        accum_dk=accum_dk,
     )
     if reduce_batch:
         dq = torch.zeros(q.shape, dtype=q.dtype, device=q.device)
@@ -1171,27 +1262,211 @@ def _aten_sdpa_forward(q, k, v, scale, precision):
     Returns
     -------
     tuple of torch.Tensor or None
-        ``(out, lse)``: ``out (B, H, Nq, D)`` with BNHD-permuted strides,
-        ``lse`` float32 ``(B, H, Nq)``; None when the kernel cannot serve.
+        ``(out, lse)``: ``out (B, H, Nq, D)`` with BNHD-permuted strides
+        (contiguous when the keys are chunked), ``lse`` float32
+        ``(B, H, Nq)``; None when the kernel cannot serve.
+    """
+    if not _aten_serves(q, k, v, precision):
+        return None
+    chunks = _kv_chunks(q, k)
+    if chunks > 1:
+        return _chunked_fused_attention(q, k, v, scale, chunks)
+    return _fused_attention(q, k, v, scale)
+
+
+def _aten_serves(q, k, v, precision) -> bool:
+    """
+    Whether aten's fused attention kernels serve a call (forward and backward).
+
+    fp16 / bf16, or fp32 at ``"tf32"``, on CUDA with 16-byte-aligned rows.
+
+    Parameters
+    ----------
+    q, k, v : torch.Tensor
+        ``(B, H, Nq, D)`` queries and ``(B, H, Nkv, D)`` keys and values.
+    precision : str
+        Resolved fp32 precision name.
+
+    Returns
+    -------
+    bool
+        True when the memory-efficient kernel (at least) serves the call.
     """
     if not q.is_cuda or (q.dtype is torch.float32 and precision != "tf32"):
-        return None
+        return False
     # shortcut: dynamo cannot trace the SDPAParams check, so compiled graphs keep
     # the composite; use a static eligibility test if compiled speed matters.
     if torch.compiler.is_compiling():
-        return None
+        return False
     if q.dtype not in (torch.float16, torch.bfloat16, torch.float32):
-        return None
+        return False
     # The kernel needs 16-byte-aligned rows; can_use_efficient_attention does not check.
     if not all(_aligned16(t) for t in (q, k, v)):
-        return None
+        return False
     params = torch.backends.cuda.SDPAParams(q, k, v, None, 0.0, False, False)
-    if not torch.backends.cuda.can_use_efficient_attention(params, False):
-        return None
+    return bool(torch.backends.cuda.can_use_efficient_attention(params, False))
+
+
+def _fused_attention(q, k, v, scale):
+    """
+    One call of aten's flash kernel (16-bit, where it serves) or memory-efficient kernel.
+
+    Flash is several times faster for few queries over many keys; both
+    return the same ``(out, lse)``.
+
+    Parameters
+    ----------
+    q, k, v : torch.Tensor
+        ``(B, H, Nq, D)`` queries and ``(B, H, Nkv, D)`` keys and values.
+    scale : float
+        Attention scale.
+
+    Returns
+    -------
+    tuple of torch.Tensor
+        ``(out, lse)`` as ``_aten_sdpa_forward`` returns them.
+    """
+    if q.dtype in (torch.float16, torch.bfloat16):
+        params = torch.backends.cuda.SDPAParams(q, k, v, None, 0.0, False, False)
+        if torch.backends.cuda.can_use_flash_attention(params, False):
+            out, lse = torch.ops.aten._scaled_dot_product_flash_attention(q, k, v, scale=scale)[:2]
+            return out, lse
     out, lse, _, _ = torch.ops.aten._scaled_dot_product_efficient_attention(
         q, k, v, None, True, scale=scale
     )
     return out, lse[..., : q.shape[2]].contiguous()  # the kernel pads the LSE to 32 rows
+
+
+# Few queries over many keys: the kernel parallelizes over B * H * ceil(Nq / 64)
+# blocks only, so the keys are split into chunks run as extra batch or head
+# rows and merged by their log-sum-exp (as physicsnemo's chunked SDPA does).
+_MIN_CHUNK = 2048  # fewest keys per chunk
+_MAX_CHUNKED_QUERIES = 256  # most queries for which chunking pays
+
+
+@functools.cache
+def _sm_count(device_index: int) -> int:
+    """
+    Return the SM count of a CUDA device.
+
+    Parameters
+    ----------
+    device_index : int
+        CUDA device index.
+
+    Returns
+    -------
+    int
+        The multiprocessor count.
+    """
+    return int(torch.cuda.get_device_properties(device_index).multi_processor_count)
+
+
+def _kv_chunks(q: torch.Tensor, k: torch.Tensor) -> int:
+    """
+    Choose how many chunks to split the keys of an attention call into.
+
+    About one block per SM (``ceil(SMs / (B * H))`` chunks), each chunk at
+    least ``_MIN_CHUNK`` keys, snapped to the closest divisor of the key count
+    within a factor of two so no tail call is needed.
+
+    Parameters
+    ----------
+    q : torch.Tensor
+        Queries ``(B, H, Nq, D)`` (CUDA).
+    k : torch.Tensor
+        Keys ``(B, H, Nkv, D)``.
+
+    Returns
+    -------
+    int
+        The chunk count; 1 runs the call unchunked.
+    """
+    batch, heads, n_q, _ = q.shape
+    n_kv = k.shape[2]
+    if n_q > _MAX_CHUNKED_QUERIES or n_kv < max(4 * n_q, 2 * _MIN_CHUNK):
+        return 1
+    want = min(-(-_sm_count(q.device.index) // (batch * heads)), n_kv // _MIN_CHUNK)
+    if want <= 1 or n_kv % want == 0:
+        return max(want, 1)
+    divisors = [
+        c for c in range(max(2, want // 2), min(n_kv // _MIN_CHUNK, 2 * want) + 1) if n_kv % c == 0
+    ]
+    return min(divisors, key=lambda c: (abs(c - want), c)) if divisors else want
+
+
+def _chunked_fused_attention(q, k, v, scale, chunks):
+    """
+    ``_fused_attention`` with the keys split into ``chunks`` and merged by LSE.
+
+    The chunks are folded into the batch axis for token-major keys (the
+    ``(B, H, N, D)`` view of ``(B, N, H, D)`` features, a free view) and into
+    the head axis otherwise. Keys left over by an uneven split run in one more
+    call and join the merge. The result equals one unchunked call up to
+    rounding, so the unchunked backward applies.
+
+    Parameters
+    ----------
+    q, k, v : torch.Tensor
+        ``(B, H, Nq, D)`` queries and ``(B, H, Nkv, D)`` keys and values.
+    scale : float
+        Attention scale.
+    chunks : int
+        Number of chunks (> 1).
+
+    Returns
+    -------
+    tuple of torch.Tensor
+        ``(out, lse)``: ``out (B, H, Nq, D)`` contiguous in the input dtype,
+        ``lse`` float32 ``(B, H, Nq)``.
+    """
+    batch, heads, n_q, dim = q.shape
+    n_kv = k.shape[2]
+    size = n_kv // chunks
+    main = size * chunks
+    # Token-major keys (rows strided by H * D) split freely along the batch axis.
+    by_batch = k.stride(2) > k.stride(1)
+
+    def fold(t):
+        t = t[:, :, :main].unflatten(2, (chunks, size))  # (B, H, C, L, D)
+        if by_batch:
+            return t.transpose(1, 2).reshape(batch * chunks, heads, size, t.shape[-1])
+        return t.reshape(batch, heads * chunks, size, t.shape[-1])
+
+    if by_batch:
+        q_c = (
+            q.unsqueeze(1)
+            .expand(batch, chunks, heads, n_q, dim)
+            .reshape(batch * chunks, heads, n_q, dim)
+        )
+    else:
+        q_c = (
+            q.unsqueeze(2)
+            .expand(batch, heads, chunks, n_q, dim)
+            .reshape(batch, heads * chunks, n_q, dim)
+        )
+    out_c, lse_c = _fused_attention(q_c, fold(k), fold(v), scale)
+    if by_batch:  # -> (B, H, C, Nq, ...)
+        out_c = out_c.unflatten(0, (batch, chunks)).transpose(1, 2)
+        lse_c = lse_c.unflatten(0, (batch, chunks)).transpose(1, 2)
+    else:
+        out_c = out_c.unflatten(1, (heads, chunks))
+        lse_c = lse_c.unflatten(1, (heads, chunks))
+    if main < n_kv:
+        kt = k[:, :, main:]
+        vt = v[:, :, main:]
+        out_t, lse_t = _fused_attention(
+            q,
+            kt if _aligned16(kt) else kt.contiguous(),
+            vt if _aligned16(vt) else vt.contiguous(),
+            scale,
+        )
+        out_c = torch.cat([out_c, out_t.unsqueeze(2)], dim=2)
+        lse_c = torch.cat([lse_c, lse_t.unsqueeze(2)], dim=2)
+    lse = torch.logsumexp(lse_c, dim=2)
+    weights = torch.exp(lse_c - lse.unsqueeze(2)).unsqueeze(-1)
+    out = (out_c.float() * weights).sum(dim=2).to(q.dtype)
+    return out, lse
 
 
 def _aligned16(t: torch.Tensor) -> bool:
@@ -1218,11 +1493,11 @@ def _aligned16(t: torch.Tensor) -> bool:
 
 def _aten_sdpa_backward(q, k, v, out, lse, scale, grad_out):
     """
-    Backward via aten's memory-efficient attention kernel.
+    Backward via aten's flash (16-bit, where it serves) or memory-efficient kernel.
 
-    The kernel accepts an external ``(out, lse)`` pair but expects ``out``
-    with the BNHD-permuted strides its own forward produces, and the LSE
-    padded to a multiple of 32 rows.
+    The kernels accept an external ``(out, lse)`` pair but expect ``out``
+    with the BNHD-permuted strides their own forwards produce; the
+    memory-efficient one also wants the LSE padded to a multiple of 32 rows.
 
     Parameters
     ----------
@@ -1248,6 +1523,33 @@ def _aten_sdpa_backward(q, k, v, out, lse, scale, grad_out):
     """
     out_p = out.transpose(1, 2).contiguous().transpose(1, 2)
     n_q = q.shape[2]
+    if q.dtype in (torch.float16, torch.bfloat16):
+        qf = q if _aligned16(q) else q.contiguous()
+        kf = k if _aligned16(k) else k.contiguous()
+        vf = v if _aligned16(v) else v.contiguous()
+        params = torch.backends.cuda.SDPAParams(qf, kf, vf, None, 0.0, False, False)
+        if torch.backends.cuda.can_use_flash_attention(params, False):
+            # Flash's backward splits the keys across blocks: far faster for
+            # few queries over many keys. The philox state is unused (no dropout).
+            rng = torch.empty((), dtype=torch.long, device=q.device)
+            dq, dk, dv = torch.ops.aten._scaled_dot_product_flash_attention_backward(
+                grad_out.contiguous(),
+                qf,
+                kf,
+                vf,
+                out_p,
+                lse,
+                None,
+                None,
+                n_q,
+                k.shape[2],
+                0.0,
+                False,
+                rng,
+                rng,
+                scale=scale,
+            )
+            return dq, dk, dv
     if n_q % 32:
         lse = torch.nn.functional.pad(lse, (0, 32 - n_q % 32))
     seed = torch.empty((), dtype=torch.long, device=q.device)
@@ -1380,8 +1682,8 @@ def _make_bhnd_op(name: str, kind: str):
         )
         tc_ok = q.dtype is not torch.float32 or precision == "tf32"
         # Backward routing (PNO_ATTN_BWD overrides): the backend's backward
-        # when it serves the call, then aten's memory-efficient backward
-        # (attn_sdpa only), then the chunked composite at the resolved
+        # when it serves the call, then aten's memory-efficient backward,
+        # then the chunked composite at the resolved
         # precision (traceable, double-differentiable; the terminal fallback).
         mode = attention_backward()
         fused = _lse_reduce_bwd_route(q, k, mode, precision) if kind == "lse" else "off"
@@ -1406,7 +1708,7 @@ def _make_bhnd_op(name: str, kind: str):
                     raise
         if strict:
             raise no_tensor_kernel(bwd_op)
-        if q.is_cuda and tc_ok and kind == "sdpa" and mode in ("backend", "aten"):
+        if q.is_cuda and tc_ok and mode in ("backend", "aten"):
             try:
                 dq, dk, dv = _aten_sdpa_backward(q, k, v, out, lse, scale, grad_out)
                 return dq, dk, dv
@@ -1425,6 +1727,8 @@ def _make_bhnd_op(name: str, kind: str):
         grad_out: torch.Tensor,
         scale: float,
         precision: str,
+        k_bnhd: bool = False,
+        v_bnhd: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         First-order backward as one opaque op (compile keeps the backend route).
@@ -1439,19 +1743,34 @@ def _make_bhnd_op(name: str, kind: str):
             Attention scale.
         precision : str
             The forward's resolved precision.
+        k_bnhd, v_bnhd : bool, optional
+            Return ``dk`` / ``dv`` token-major (``_token_major``) instead of
+            contiguous. Fixed when the forward is traced, from the forward's
+            ``k`` / ``v``: a compiled graph may hand this op other strides.
 
         Returns
         -------
         tuple of torch.Tensor
-            ``(dq, dk, dv)``, contiguous.
+            ``(dq, dk, dv)``: ``dq`` contiguous, ``dk`` / ``dv`` as asked.
         """
-        grads = _route_backward(q, k, v, out, lse, scale, grad_out.contiguous(), precision)
-        dq, dk, dv = fresh_outputs(grads, (q, k, v, out, lse, grad_out))
-        return dq, dk, dv
+        dq, dk, dv = _route_backward(q, k, v, out, lse, scale, grad_out.contiguous(), precision)
+        # fresh_outputs makes each result contiguous: hand it dk / dv in
+        # token-major order (contiguous then) and transpose back.
+        flips = (k_bnhd, v_bnhd)
+        dk, dv = _to_layout(dk, flips[0]), _to_layout(dv, flips[1])
+        dq, dk, dv = fresh_outputs(
+            (dq, dk.transpose(1, 2) if flips[0] else dk, dv.transpose(1, 2) if flips[1] else dv),
+            (q, k, v, out, lse, grad_out),
+        )
+        return (
+            dq,
+            dk.transpose(1, 2) if flips[0] else dk,
+            dv.transpose(1, 2) if flips[1] else dv,
+        )
 
     @_bwd_op.register_fake
-    def _(q, k, v, out, lse, grad_out, scale, precision):
-        return q.new_empty(q.shape), k.new_empty(k.shape), v.new_empty(v.shape)
+    def _(q, k, v, out, lse, grad_out, scale, precision, k_bnhd=False, v_bnhd=False):
+        return q.new_empty(q.shape), _empty_layout(k, k_bnhd), _empty_layout(v, v_bnhd)
 
     def _setup(ctx, inputs, output) -> None:
         """
@@ -1471,6 +1790,7 @@ def _make_bhnd_op(name: str, kind: str):
         ctx.save_for_backward(q, k, v, out, lse)
         ctx.scale = scale
         ctx.precision = precision
+        ctx.bnhd = (_token_major(k), _token_major(v))
         # LSE is not a differentiable output; with materialized grads off its
         # cotangent arrives as None instead of a zeros tensor.
         ctx.mark_non_differentiable(lse)
@@ -1506,7 +1826,9 @@ def _make_bhnd_op(name: str, kind: str):
                 grad_out,
             )
             return dq, dk, dv, None, None
-        dq, dk, dv = _bwd_op(q, k, v, out, lse, grad_out, float(ctx.scale), ctx.precision)
+        dq, dk, dv = _bwd_op(
+            q, k, v, out, lse, grad_out, float(ctx.scale), ctx.precision, *ctx.bnhd
+        )
         return dq, dk, dv, None, None
 
     _op.register_autograd(_backward, setup_context=_setup)
@@ -1529,6 +1851,7 @@ def _make_bhnd_op(name: str, kind: str):
             lse.unflatten(0, (bsz, batch)),
         ), (0, 0)
 
+    _op._route_backward = _route_backward  # type: ignore[attr-defined]
     return _op
 
 
@@ -1845,7 +2168,7 @@ def _apply_native(kq, keys, values, scale, precision="tf32"):
     """
     fused = _aten_sdpa_forward(kq.transpose(1, 2), keys, values, scale, precision)
     if fused is not None:
-        return fused[0].transpose(1, 2), fused[1]  # BNHD strides: contiguous (B, N, H, D)
+        return fused[0].transpose(1, 2).contiguous(), fused[1]
     return _apply_composite(kq, keys, values, None, scale, precision)
 
 
@@ -1957,6 +2280,75 @@ def _apply_backward(ctx, grad_out, grad_lse):
     return dkq, dkeys, dvalues, None, None
 
 
+def _aten_apply_backward(kq, keys, values, out, lse, scale, grad_out):
+    """
+    attn_apply backward through aten's fused kernel, the tokens split into chunks.
+
+    The kernel parallelizes its backward over key blocks, which are few
+    here (the latents), so the tokens are split into chunks run as extra
+    batch rows (a free view of the token-major tensors); every token row is
+    independent, and the key and value gradients sum over the chunks. Tokens
+    left over by an uneven split run in one more call.
+
+    Parameters
+    ----------
+    kq, out, grad_out : torch.Tensor
+        Token-major queries, forward output and its cotangent ``(B, N, H, D)``.
+    keys, values : torch.Tensor
+        ``(B, H, S, D)``.
+    lse : torch.Tensor
+        Forward log-sum-exp ``(B, H, N)``, float32.
+    scale : float
+        Attention scale.
+
+    Returns
+    -------
+    tuple of torch.Tensor
+        ``(dkq, dkeys, dvalues)``: ``dkq`` contiguous ``(B, N, H, D)``.
+    """
+    batch, n, heads, dim = kq.shape
+    n_keys = keys.shape[2]
+    blocks = batch * heads * -(-n_keys // 128)  # backward blocks per chunk
+    chunks = max(1, min(-(-2 * _sm_count(kq.device.index) // blocks), n // _MIN_CHUNK))
+    size = n // chunks
+    main = size * chunks
+
+    def fold(t):  # (B, main, H, D) -> (B * C, H, L, D)
+        return t[:, :main].reshape(batch * chunks, size, heads, t.shape[-1]).transpose(1, 2)
+
+    def rep(t):  # (B, H, S, D) -> (B * C, H, S, D)
+        return (
+            t.unsqueeze(1).expand(batch, chunks, *t.shape[1:]).reshape(batch * chunks, *t.shape[1:])
+        )
+
+    lse_c = (
+        lse[:, :, :main]
+        .unflatten(2, (chunks, size))
+        .transpose(1, 2)
+        .reshape(batch * chunks, heads, size)
+    )
+    dq, dk, dv = _aten_sdpa_backward(
+        fold(kq), rep(keys), rep(values), fold(out), lse_c, scale, fold(grad_out)
+    )
+    dk = dk.unflatten(0, (batch, chunks)).float().sum(1)
+    dv = dv.unflatten(0, (batch, chunks)).float().sum(1)
+    dkq = torch.empty_like(kq, memory_format=torch.contiguous_format)
+    dkq[:, :main] = dq.transpose(1, 2).reshape(batch, main, heads, dim)
+    if main < n:
+
+        def tail(t):
+            t = t[:, main:].transpose(1, 2)
+            return t if _aligned16(t) else t.contiguous()
+
+        dq_t, dk_t, dv_t = _aten_sdpa_backward(
+            tail(kq), keys, values, tail(out), lse[:, :, main:].contiguous(), scale, tail(grad_out)
+        )
+        dkq[:, main:] = dq_t.transpose(1, 2)
+        dk += dk_t.float()
+        dv += dv_t.float()
+    return dkq, dk.to(keys.dtype), dv.to(values.dtype)
+
+
 def _apply_route_backward(kq, keys, values, out, lse, scale, grad_out, precision_in):
     """
     Pick and run the attn_apply backward (backend or chunked composite).
@@ -2022,6 +2414,16 @@ def _apply_route_backward(kq, keys, values, out, lse, scale, grad_out, precision
                 raise
     if strict:
         raise no_tensor_kernel("apply_bwd")
+    # Route 3: aten's fused backward over query chunks.
+    if (
+        mode in ("backend", "aten")
+        and n > 0
+        and _aten_serves(kq.transpose(1, 2), keys, values, precision)
+    ):
+        try:
+            return _aten_apply_backward(kq, keys, values, out, lse, scale, grad_out)
+        except (RuntimeError, AttributeError, TypeError):
+            pass
     # dkq slices are written exactly once: allocate in the input dtype;
     # dk/dv accumulate across chunks, so they stay fp32 (they are small).
     acc = torch.promote_types(kq.dtype, torch.float32)  # f64 stays f64
@@ -2540,3 +2942,54 @@ def attn_apply(
         out, _ = attn_apply_impls(*args)
     result: torch.Tensor = out
     return result
+
+
+def _lse_reduce_bwd_sum_kv(q, kv, out, lse, scale, grad_out, precision_in):
+    """Run ``attn_lse_reduce`` backward for ``k is v``, returning ``(dq, dkv)``."""
+    precision, strict = backward_policy(
+        "lse_reduce_bwd", q.dtype is torch.float32, precision_in, q.is_cuda
+    )
+    mode = attention_backward()
+    fused = _lse_reduce_bwd_route(q, kv, mode, precision)
+    if fused in ("forced", "auto"):
+        try:
+            dq, dkv, _ = _lse_reduce_backend_backward(
+                q, kv, kv, out, lse, scale, grad_out, precision, sum_kv=True
+            )
+            return dq, dkv
+        except ValueError:
+            if fused == "forced" or strict:
+                raise
+    dq, dk, dv = _attn_lse_reduce_op._route_backward(
+        q, kv, kv, out, lse, scale, grad_out, precision_in
+    )
+    return dq, dk + dv
+
+
+def _lse_reduce_bwd_accum_dk(q, k, v, out, lse, scale, grad_out, precision_in, dk_init):
+    """Run ``attn_lse_reduce`` backward adding ``dk`` into ``dk_init`` (a fresh buffer)."""
+    precision, strict = backward_policy(
+        "lse_reduce_bwd", q.dtype is torch.float32, precision_in, q.is_cuda
+    )
+    mode = attention_backward()
+    fused = _lse_reduce_bwd_route(q, k, mode, precision)
+    if fused in ("forced", "auto"):
+        try:
+            dq, dk, dv = _lse_reduce_backend_backward(
+                q, k, v, out, lse, scale, grad_out, precision, dk_out=dk_init
+            )
+            return dq, dk, dv
+        except ValueError:
+            if fused == "forced" or strict:
+                raise
+    dq, dk, dv = _attn_lse_reduce_op._route_backward(
+        q, k, v, out, lse, scale, grad_out, precision_in
+    )
+    return dq, dk_init + dk, dv
+
+
+# Re-exported last: the FLARE module imports the ops defined above. The
+# ``flare_attention`` submodule stays importable by its full dotted path.
+from .flare_attention import flare_attention
+
+__all__ = ["attn_apply", "attn_lse_reduce", "attn_sdpa", "flare_attention"]

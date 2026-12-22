@@ -39,6 +39,12 @@ custom calls when the compiled backend is active.
 
 ::: physicsnemo_ops.jax.slice_attn_flash_encode
 
+### Reference Attention Compositions
+
+::: physicsnemo_ops.jax.attention.physics_attention.slice_attention
+
+::: physicsnemo_ops.jax.attention.flare_attention.flare_attention
+
 ## Layers and Epilogues
 
 ::: physicsnemo_ops.jax.fused_mlp

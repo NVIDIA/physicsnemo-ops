@@ -39,6 +39,8 @@ SNIPPET_MARKERS: dict[str, tuple[pytest.MarkDecorator, ...]] = {
     "example_knn_layer_torch.py": (pytest.mark.torch,),
     "example_knn_jax.py": (pytest.mark.jax,),
     "example_radius_search_gnn.py": (pytest.mark.torch,),
+    "example_flare_torch.py": (pytest.mark.torch,),
+    "example_flare_plus_torch.py": (pytest.mark.torch,),
 }
 
 

@@ -1,9 +1,9 @@
 ---
 title: "PhysicsNeMo Ops Examples"
-description: "Complete layer implementations and workflows built with kNN and radius search in PhysicsNeMo Ops."
+description: "Complete layer implementations and workflows built with kNN, radius search, and FLARE attention in PhysicsNeMo Ops."
 ---
 
-These recipes show how to build complete spatial-neighborhood layers with `knn` and `radius_search`, composed with `gather_rows`, `fused_mlp`, `scatter`, and residual `rms_norm`. Every code block is sourced directly from the repo's test suite (`tests/docs/snippets/`) so it stays verified on CPU and CUDA.
+These recipes show how to build complete spatial-neighborhood layers with `knn` and `radius_search`, composed with `gather_rows`, `fused_mlp`, `scatter`, and residual `rms_norm`, and linear-cost attention blocks with `flare_attention`. Every code block is sourced directly from the repo's test suite (`tests/docs/snippets/`) so it stays verified on CPU and CUDA.
 
 <CardGroup cols={2}>
   <Card title="kNN Point-Cloud Layers" icon="fa-solid fa-diagram-project" href="/examples/knn-point-cloud">
@@ -11,5 +11,8 @@ These recipes show how to build complete spatial-neighborhood layers with `knn` 
   </Card>
   <Card title="Radius Search Message Passing" icon="fa-solid fa-circle-nodes" href="/examples/radius-search-gnn">
     Build a radius-graph GNN layer with radius_search, fused_mlp, scatter, residual rms_norm, and static-graph index_plan reuse.
+  </Card>
+  <Card title="FLARE and FLARE++ Attention" icon="fa-solid fa-bolt" href="/examples/flare-attention">
+    Build a FLARE block with model-owned K/V projections and a FLARE++ block with seeds, a per-head gate, and RMS norms.
   </Card>
 </CardGroup>
